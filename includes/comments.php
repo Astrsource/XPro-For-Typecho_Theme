@@ -20,6 +20,21 @@ $options = \Typecho\Widget::widget('Widget_Options');
 $hasLogin     = $user->hasLogin();
 $commentAllowed = $this->allow('comment');
 
+/* 评论提交接口：始终使用带 index.php 的绝对文章地址，避免伪静态 URL 下相对路径 404 */
+$commentPostUrl = \Typecho\Router::url(
+    (string) ($this->type ?? 'post'),
+    [
+        'cid'     => (int) $this->cid,
+        'slug'    => (string) ($this->slug ?? ''),
+        'created' => (int) ($this->created ?? 0),
+        'type'    => (string) ($this->type ?? 'post'),
+        'year'    => date('Y', (int) ($this->created ?? time())),
+        'month'   => date('m', (int) ($this->created ?? time())),
+        'day'     => date('d', (int) ($this->created ?? time())),
+    ],
+    $options->index
+);
+
 $pageSize  = max(1, (int) ($options->commentsPageSize ?? 10));
 $order     = ((string) ($options->commentsOrder ?? 'ASC') === 'DESC') ? 'DESC' : 'ASC';
 $threaded  = (bool) $options->commentsThreaded;
@@ -86,7 +101,7 @@ $formUrl    = $hasLogin
     <h2 class="post-comments-title">评论（<?= $commentsCount; ?>）</h2>
 
     <?php if ($commentAllowed) { ?>
-    <form class="comment-form" id="comment-form" aria-label="发表评论" data-cid="<?= $cid; ?>">
+    <form class="comment-form" id="comment-form" aria-label="发表评论" data-cid="<?= $cid; ?>" data-comment-url="<?php XPro::esc($commentPostUrl); ?>">
         <img src="<?= $formAvatar; ?>" alt="当前用户头像" class="avatar" loading="lazy">
         <div class="comment-form-body">
             <?php if (!$hasLogin) { ?>

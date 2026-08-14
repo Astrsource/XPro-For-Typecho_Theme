@@ -19,6 +19,13 @@
     var style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent =
+      '#xpro-sc-fab{' +
+      'display:inline-flex;align-items:center;' +
+      'padding:6px 14px;margin:0 0 8px;' +
+      'border:1px solid #b9c6d2;border-radius:4px;background:#fff;' +
+      'color:#467B96;font-size:13px;font-weight:600;line-height:1.6;cursor:pointer;' +
+      'font-family:inherit;box-sizing:border-box;text-indent:0;text-transform:none;}' +
+      '#xpro-sc-fab:hover{background:#e8f1f8;border-color:#467B96;}' +
       '#wmd-button-row #xpro-sc-fab{' +
       'width:auto;height:auto;overflow:visible;' +
       'display:inline-flex;align-items:center;padding:3px 10px;margin:0 4px 0 0;' +
@@ -602,16 +609,27 @@
     }
     buildModal();
 
-    /* 在 WMD 编辑器工具栏插入文字按钮 */
-    var row = document.getElementById('wmd-button-row') ||
-      document.querySelector('#wmd-button-bar .wmd-button-row');
-    if (row) {
-      var fab = el('li', { class: 'wmd-button', id: 'xpro-sc-fab', title: '插入主题短代码' }, ['插入主题短代码']);
+    /* 独立按钮：位于 #wmd-button-bar 之上、.mono url-slug 之下 */
+    var slugRow = document.querySelector('.mono.url-slug');
+    if (slugRow) {
+      var fab = el('button', { type: 'button', id: 'xpro-sc-fab', title: '插入主题短代码' }, ['插入短代码']);
       fab.addEventListener('click', function (e) {
         e.preventDefault();
         open();
       });
-      row.appendChild(fab);
+      slugRow.insertAdjacentElement('afterend', fab);
+    } else {
+      /* 兜底：WMD 编辑器工具栏 */
+      var row = document.getElementById('wmd-button-row') ||
+        document.querySelector('#wmd-button-bar .wmd-button-row');
+      if (row) {
+        var fab = el('li', { class: 'wmd-button', id: 'xpro-sc-fab', title: '插入主题短代码' }, ['插入短代码']);
+        fab.addEventListener('click', function (e) {
+          e.preventDefault();
+          open();
+        });
+        row.appendChild(fab);
+      }
     }
 
     window.XProShortcodeHelper = {

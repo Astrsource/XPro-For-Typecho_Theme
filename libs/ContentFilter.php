@@ -25,6 +25,8 @@ class ContentFilter
     ];
     /** @var array<string, array> 文章/页面引用卡片静态缓存 */
     private static array $contentCache = [];
+    /** @var array<string,string> 代码块内容保护缓存（防止其中短代码被解析） */
+    private static array $protectedCode = [];
     /** @var bool 音乐解析器是否已初始化 */
     private static bool $musicParserReady = false;
     /** @var array<string,string> 站点 URL 缓存（siteUrl / themeUrl） */
@@ -48,7 +50,11 @@ class ContentFilter
 
     private static function handleShortcodes($html)
     {
-        $html = self::parseCodeBlock($html); $html = self::parseButton($html);
+        // 记录本次调用前的保护条目数：恢复时只处理本次插入的条目，
+        // 避免 [post]/[page] 等短代码触发嵌套解析（静态数组跨调用共享）时误清外层占位符
+        $protectedStart = count(self::$protectedCode);
+
+        $html = self::parseCodeBlock($html); $html = self::parseInlineCode($html); $html = self::parseButton($html);
         $html = self::parseProgress($html); $html = self::parseDownload($html);
         $html = self::parseGallery($html); $html = self::parseGithub($html);
         $html = self::parseBilibili($html);
@@ -56,10 +62,20 @@ class ContentFilter
         $html = self::parsePostCard($html); $html = self::parsePageCard($html);
         $html = self::parseTabs($html); $html = self::parseCollapse($html);
         $html = self::parseTimeline($html); $html = self::parseAlert($html);
+        // 恢复本次调用插入的代码块/行内代码占位符（其中的短代码不应被解析）
+        if (count(self::$protectedCode) > $protectedStart) {
+            // 倒序恢复：占位符可能嵌套（行内代码包裹代码块），外层后插入需先恢复
+            $current = array_slice(self::$protectedCode, $protectedStart, null, true);
+            foreach (array_reverse($current, true) as $codeId => $codeContent) {
+                $html = str_replace('<!--' . $codeId . '-->', $codeContent, $html);
+            }
+            // 仅移除本次插入的条目；嵌套调用（如 [post]/[page] 卡片）时外层条目保留，由外层调用恢复
+            self::$protectedCode = array_slice(self::$protectedCode, 0, $protectedStart, true);
+        }
         return $html;
     }
 
-    /** 代码块增强：为<pre><code>添加语言标签和复制按钮 */
+    /** 代码块增强：为<pre><code>添加语言标签和复制按钮，并保护内容防止短代码被解析 */
     private static function parseCodeBlock(string $html): string
     {
         if (stripos($html, '<pre>') === false) return $html;
@@ -67,10 +83,24 @@ class ContentFilter
             $attrs = $matches[1]; $code = $matches[2]; $lang = '';
             if (preg_match('/\bclass=["\'](?:lang-)?([a-z0-9+#._-]+)["\']/i', $attrs, $langMatch)) $lang = strtolower($langMatch[1]);
             $langLabel = $lang !== '' ? htmlspecialchars($lang, ENT_QUOTES, 'UTF-8') : 'text';
+            // 用占位符替换代码内容，防止其中的短代码被后续解析器误处理
+            $codeId = 'CODE_PROTECTED_' . (self::$counter++);
+            self::$protectedCode[$codeId] = $code;
             return '<div class="code-block"><div class="code-block-header"><span class="code-block-lang">' . $langLabel . '</span>'
                 . '<button class="code-block-copy" type="button" aria-label="复制代码">'
                 . '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 6V3C7 2.44772 7.44772 2 8 2H20C20.5523 2 21 2.44772 21 3V17C21 17.5523 20.5523 18 20 18H17V21C17 21.5523 16.5523 22 16 22H4C3.44772 22 3 21.5523 3 21V7C3 6.44772 3.44772 6 4 6H7ZM5 8V20H15V8H5ZM17 16H19V4H9V6H16C16.5523 6 17 6.44772 17 7V16Z"></path></svg>'
-                . '<span>复制</span></button></div><pre><code' . $attrs . '>' . $code . '</code></pre></div>';
+                . '<span>复制</span></button></div><pre><code' . $attrs . '><!--' . $codeId . '--></code></pre></div>';
+        }, $html);
+    }
+
+    /** 行内代码保护：防止 `<code>` 中的短代码被解析 */
+    private static function parseInlineCode(string $html): string
+    {
+        if (stripos($html, '<code') === false) return $html;
+        return preg_replace_callback('#<code([^>]*)>(.*?)</code>#is', function ($matches) {
+            $codeId = 'INLINE_PROTECTED_' . (self::$counter++);
+            self::$protectedCode[$codeId] = $matches[2];
+            return '<code' . $matches[1] . '><!--' . $codeId . '--></code>';
         }, $html);
     }
 
@@ -118,20 +148,37 @@ class ContentFilter
     private static function parseTabs(string $html): string
     {
         while (true) {
-            if (!preg_match('#(<p>)?\[tabs\b([^\]]*)\](<br\s*/?>)?([\s\S]*?)(<br\s*/?>)?\[\/tabs\](<\/p>)?#i', $html, $matches)) break;
+            // 仅匹配最内层 [tabs]（内容中不含 [tabs]），从内向外替换以正确支持嵌套
+            if (!preg_match('#(<p>)?\[tabs\b([^\]]*)\](<br\s*/?>)?((?:(?!\[tabs\b)[\s\S])*?)(<br\s*/?>)?\[\/tabs\](<\/p>)?#i', $html, $matches)) {
+                break;
+            }
             $inner = $matches[4]; $id = 'tabs-' . (self::$counter++);
             preg_match_all('#(<p>)?\[tab\s+([^\]]*)\](<br\s*/?>)?([\s\S]*?)(<br\s*/?>)?\[\/tab\](<\/p>)?#i', $inner, $tabMatches, PREG_SET_ORDER);
             if (empty($tabMatches)) { $html = self::replaceOnce($html, $matches[0], ''); continue; }
-            $navItems = []; $panels = []; $index = 0;
+            // 先收集所有 tab，确定激活项：无显式 active 时默认激活第一个
+            $tabsData = [];
             foreach ($tabMatches as $tab) {
-                $tAttrs = self::parseAttributes($tab[2]); $tContent = self::trimBr($tab[4]);
-                $tTitle = htmlspecialchars($tAttrs['title'] ?? 'Tab', ENT_QUOTES, 'UTF-8');
-                $active = isset($tAttrs['active']); $tabId = $id . '-tab' . $index;
+                $tAttrs = self::parseAttributes($tab[2]);
+                $tabsData[] = [
+                    'title'   => htmlspecialchars($tAttrs['title'] ?? 'Tab', ENT_QUOTES, 'UTF-8'),
+                    'content' => self::trimBr($tab[4]),
+                    'active'  => isset($tAttrs['active']),
+                ];
+            }
+            $activeIndex = -1;
+            foreach ($tabsData as $i => $t) {
+                if ($t['active']) { $activeIndex = $i; break; }
+            }
+            if ($activeIndex < 0) {
+                $activeIndex = 0;
+            }
+            $navItems = []; $panels = [];
+            foreach ($tabsData as $index => $t) {
+                $active = ($index === $activeIndex); $tabId = $id . '-tab' . $index;
                 $navClass = $active ? 'tab is-active' : 'tab'; $ariaSel = $active ? 'true' : 'false'; $tabIdx = $active ? '0' : '-1';
-                $navItems[] = '<button type="button" role="tab" class="' . $navClass . '" data-tab="' . $tabId . '" aria-selected="' . $ariaSel . '" tabindex="' . $tabIdx . '" aria-controls="panel-' . $tabId . '">' . $tTitle . '</button>';
+                $navItems[] = '<button type="button" role="tab" class="' . $navClass . '" data-tab="' . $tabId . '" aria-selected="' . $ariaSel . '" tabindex="' . $tabIdx . '" aria-controls="panel-' . $tabId . '">' . $t['title'] . '</button>';
                 $panelClass = $active ? 'tabs-panel is-active' : 'tabs-panel';
-                $panels[] = '<div class="' . $panelClass . '" data-panel="' . $tabId . '" id="panel-' . $tabId . '" role="tabpanel" aria-labelledby="tab-' . $tabId . '">' . $tContent . '</div>';
-                $index++;
+                $panels[] = '<div class="' . $panelClass . '" data-panel="' . $tabId . '" id="panel-' . $tabId . '" role="tabpanel" aria-labelledby="tab-' . $tabId . '">' . $t['content'] . '</div>';
             }
             $replacement = '<div class="tabs" data-tabs><div class="tabs-nav" role="tablist" aria-label="选项卡">' . implode('', $navItems) . '</div>' . implode('', $panels) . '</div>';
             $html = self::replaceOnce($html, $matches[0], $replacement);
@@ -194,7 +241,8 @@ class ContentFilter
     {
         return preg_replace_callback('#(<p>)?\[gallery\b([^\]]*)\](<br\s*/?>)?([\s\S]*?)(<br\s*/?>)?\[\/gallery\](<\/p>)?#i', function ($matches) {
             $attrs = self::parseAttributes($matches[2]); $content = $matches[4];
-            $cols = in_array($attrs['cols'] ?? '3', ['2', '3', '4'], true) ? $attrs['cols'] : '3';
+            $colsRaw = $attrs['cols'] ?? '3';
+            $cols = in_array($colsRaw, ['2', '3', '4'], true) ? $colsRaw : '3';
             $visible = isset($attrs['visible']) ? (int) $attrs['visible'] : null; $gid = 'gallery-' . (self::$counter++);
             $arStyle = '';
             if (isset($attrs['ar']) && preg_match('#^\s*(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)\s*$#', (string) $attrs['ar'], $arM))

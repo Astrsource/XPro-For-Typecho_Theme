@@ -1326,7 +1326,8 @@ _bindFormSubmit() {
         
         var searchParams = new URLSearchParams();
         formData.forEach(function (v, k) { searchParams.append(k, v); });
-        var url = '?themeAction=comment';
+        // 使用评论表单提供的绝对提交地址（带 index.php），避免 PJAX 伪静态 URL 下相对路径 404
+        var url = (self.form.dataset.commentUrl || window.location.pathname) + '?themeAction=comment';
         
         fetch(url, {
             method: 'POST',

@@ -64,8 +64,10 @@ class ThumbnailHelper
             $img = self::extractFromHtml($widget->content);
         }
 
-        if (empty($img) && !empty($widget->content)) {
-            $img = self::extractFromMarkdown($widget->content);
+        // Markdown 分支使用原文而非渲染后的 HTML：引用式图片 ![alt][ref] 渲染后
+        // 为无扩展名 <img>，HTML 分支无法提取，原文中仍保留完整语法
+        if (empty($img) && !empty($widget->text)) {
+            $img = self::extractFromMarkdown($widget->text);
         }
 
         if (!empty($img) && self::isBlocked($img)) {
@@ -147,7 +149,9 @@ class ThumbnailHelper
 
         if (!empty($widget->content)) {
             $htmlImages = self::extractAllFromHtml($widget->content);
-            $mdImages   = self::extractAllFromMarkdown($widget->content);
+            // Markdown 分支使用原文而非渲染后的 HTML：引用式图片 ![alt][ref] 渲染后
+            // 为无扩展名 <img>，HTML 分支无法提取，原文中仍保留完整语法
+            $mdImages   = !empty($widget->text) ? self::extractAllFromMarkdown($widget->text) : [];
             $images     = array_values(array_unique(array_merge($htmlImages, $mdImages)));
             if (!empty($images)) {
                 return $images;
@@ -457,6 +461,8 @@ class ThumbnailHelper
     /**
      * 从 Markdown 提取首张有效图片
      *
+     * 支持内联式 ![alt](url) 与引用式 ![alt][ref]（定义行在文末）。
+     *
      * @param string $content 正文内容
      * @return string|null
      */
@@ -464,10 +470,18 @@ class ThumbnailHelper
     {
         $ext = 'jpg|jpeg|gif|png|webp|bmp|avif';
 
+        // 内联式图片 ![alt](url.ext)
         if (preg_match('/!\[.*?\]\((https?:\/\/[^)\s]+?\.(?:' . $ext . '))(?:\?[^)\s]*)?(?:\s+["\'].*?["\'])?\)/i', $content, $match)) {
             return $match[1];
         }
 
+        // 引用式图片 ![alt][ref] / ![alt][]
+        $refImages = self::extractReferenceImages($content);
+        if (!empty($refImages)) {
+            return $refImages[0];
+        }
+
+        // 兜底：直接匹配引用定义行（带图片扩展名）
         if (preg_match('/\[.*?\]:\s*(https?:\/\/[^\s]+?\.(?:' . $ext . '))(?:\?[^\s]*)?/i', $content, $match)) {
             return $match[1];
         }
@@ -478,6 +492,8 @@ class ThumbnailHelper
     /**
      * 从 Markdown 提取所有有效图片
      *
+     * 支持内联式 ![alt](url) 与引用式 ![alt][ref]（定义行在文末）。
+     *
      * @param string $content 正文内容
      * @return string[]
      */
@@ -486,6 +502,7 @@ class ThumbnailHelper
         $ext = 'jpg|jpeg|gif|png|webp|bmp|avif';
         $images = [];
 
+        // 内联式图片 ![alt](url.ext)
         if (preg_match_all('/!\[.*?\]\((https?:\/\/[^)\s]+?\.(?:' . $ext . '))(?:\?[^)\s]*)?(?:\s+["\'].*?["\'])?\)/i', $content, $matches)) {
             foreach ($matches[1] as $url) {
                 if (!self::isBlocked($url)) {
@@ -494,7 +511,76 @@ class ThumbnailHelper
             }
         }
 
+        // 引用式图片 ![alt][ref] / ![alt][]
+        foreach (self::extractReferenceImages($content) as $url) {
+            $images[] = $url;
+        }
+
         return $images;
+    }
+
+    /**
+     * 从 Markdown 引用式图片语法提取图片
+     *
+     * 兼容：
+     *   ![图1][1]
+     *   ![图2][2]
+     *
+     *     [1]: https://api.astrsource.com/?img1=shortcodes&o=v
+     *     [2]: https://api.astrsource.com/?img2=shortcodes&o=v
+     *
+     * 支持显式引用 ![alt][ref] 与紧凑引用 ![alt][]（引用名取 alt 文本）；
+     * 引用定义允许前导空格缩进、尖括号包裹 URL 及可选标题。
+     * 引用式图片由语法本身确定，URL 不强制携带图片扩展名。
+     *
+     * @param string $content 正文内容
+     * @return string[]
+     */
+    private static function extractReferenceImages(string $content): array
+    {
+        // 收集引用定义：[ref]: <url> "title"（允许前导空格缩进）
+        $defs = [];
+        if (preg_match_all('/^\s{0,3}\[([^\]]+)\]:\s*(?:<)?(https?:\/\/[^\s>]+?)(?:>)?(?:\s+["\'(].*?["\')])?\s*$/m', $content, $matches)) {
+            foreach ($matches[1] as $i => $ref) {
+                if (!isset($defs[$ref])) {
+                    $defs[$ref] = $matches[2][$i];
+                }
+            }
+        }
+
+        if (empty($defs)) {
+            return [];
+        }
+
+        $images = [];
+
+        // 显式引用：![alt][ref]
+        if (preg_match_all('/!\[[^\]]*\]\[([^\]]+)\]/', $content, $matches)) {
+            foreach ($matches[1] as $ref) {
+                if (isset($defs[$ref])) {
+                    $images[] = $defs[$ref];
+                }
+            }
+        }
+
+        // 紧凑引用：![alt][]（引用名取 alt 文本）
+        if (preg_match_all('/!\[([^\]]+)\]\[\s*\]/', $content, $matches)) {
+            foreach ($matches[1] as $alt) {
+                if (isset($defs[$alt])) {
+                    $images[] = $defs[$alt];
+                }
+            }
+        }
+
+        // 去重 + 黑名单过滤
+        $result = [];
+        foreach ($images as $url) {
+            if (!self::isBlocked($url) && !in_array($url, $result, true)) {
+                $result[] = $url;
+            }
+        }
+
+        return $result;
     }
 
     /**
