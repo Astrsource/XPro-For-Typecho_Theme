@@ -24,6 +24,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 function themeConfig($form) {
     echo '<div class="xpro-admin-card">';
     \Backup::echoBackup();
+    xproThemeVersionNotice();
     echo '</div>';
 
     echo <<<'XPRO_CSS'
@@ -36,17 +37,6 @@ function themeConfig($form) {
             margin-bottom: 18px;
             border: 1px solid #e8edf3;
         }
-
-        /* ============ 备份面板 ============ */
-        .backup-panel { background: transparent !important; border: none !important; border-radius: 0 !important; padding: 0 !important; margin-bottom: 0 !important; }
-        .backup-panel h3 { font-size: 15px !important; color: #1f2937 !important; margin: 0 0 12px !important; font-weight: 700 !important; }
-        .backup-panel p { color: #6b7280 !important; font-size: 12.5px !important; }
-        .backup-btn { border-radius: 8px !important; padding: 7px 18px !important; font-size: 13px !important; font-weight: 500 !important; cursor: pointer !important; transition: all 0.2s ease !important; }
-        .backup-btn:not(.primary):not(.danger) { background: #fff !important; border-color: #d8dee8 !important; color: #4b5563 !important; }
-        .backup-btn:not(.primary):not(.danger):hover { border-color: #1890ff !important; color: #1890ff !important; background: #f4f8ff !important; }
-        .backup-btn.primary { background: #1890ff !important; border-color: #1890ff !important; }
-        .backup-btn.danger { background: #fff !important; border-color: #ff4d4f !important; color: #ff4d4f !important; }
-        .backup-btn.danger:hover { background: #fff2f0 !important; }
 
         /* ============ Tab 导航 ============ */
         .xpro-tabs-nav-outer {
@@ -263,7 +253,7 @@ XPRO_TABS;
         var map = {
             "xpro-tab-basic": ["logoUrl", "logoDarkUrl", "themecolor", "themelayout"],
             "xpro-tab-home": ["notice", "sticky", "carouselBanner"],
-            "xpro-tab-func": ["gravatars", "hotSearchTimeRange", "showCopyright", "sitefooter", "add_head", "add_body"],
+            "xpro-tab-func": ["gravatars", "hotSearchTimeRange", "musicDownloadLocal","showCopyright", "sitefooter", "add_head", "add_body"],
             "xpro-tab-sidebar": ["sidebarIcons", "sidebarMenu"]
         };
 
@@ -376,6 +366,20 @@ XPRO_JS;
         _t('只统计最近 N 天内的搜索记录。填写 0 表示不限。例如：7 = 最近7天，30 = 最近30天。')
     );
     $form->addInput($hotSearchTimeRange);
+
+    $musicDownloadLocal = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'musicDownloadLocal',
+        array(
+            '0' => _t('关闭（使用平台远程链接）'),
+            '1' => _t('开启（下载到本地 libs/cache/music/ 目录）'),
+        ),
+        '0',
+        _t('音乐本地下载'),
+        _t('开启后，解析歌曲时会把音频文件下载到主题 <code>libs/cache/music/</code> 目录，'
+         . '并把播放地址改写为本地 URL。请确保该目录对 PHP 可写。'
+         . '关闭时直接使用各平台的远程链接。')
+    );
+    $form->addInput($musicDownloadLocal);
 
     $showCopyright = new \Typecho\Widget\Helper\Form\Element\Radio(
         'showCopyright',

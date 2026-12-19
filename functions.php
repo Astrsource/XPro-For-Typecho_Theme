@@ -116,6 +116,25 @@ function themeInit($archive) {
         exit;
     }
 
+    // 按当前页面 URL 重新生成登出令牌：Typecho 校验 Referer，PJAX 后侧边栏不重渲染，旧令牌会失效
+    if ($archive->request->get('action') == 'logoutUrl') {
+        header('Content-Type: application/json; charset=utf-8');
+        $logoutUrl = '';
+        $user = \Widget\User::alloc();
+        if ($user->hasLogin()) {
+            $pageUrl = trim((string) $archive->request->get('url', ''));
+            $prefix  = rtrim((string) $archive->request->getUrlPrefix(), '/');
+            if ($pageUrl !== '' && ($pageUrl === $prefix || strpos($pageUrl, $prefix . '/') === 0)) {
+                $logoutUrl = Helper::security()->getTokenUrl(
+                    \Typecho\Common::url('/action/logout', Helper::options()->index),
+                    $pageUrl
+                );
+            }
+        }
+        echo json_encode(['url' => $logoutUrl]);
+        exit;
+    }
+
     if ($archive->is('single') && $archive->hidden) {
         $archive->response->setStatus(200);
     }
@@ -141,6 +160,39 @@ function themeInit($archive) {
             'item'    => '<span class="chip" role="button">{keyword}</span>',
             'empty'   => '<span>暂无热门搜索</span>',
         ]);
+        exit;
+    }
+
+    if ($archive->request->get('action') == 'refreshMusic') {
+        header('Content-Type: application/json; charset=utf-8');
+        $source = (string) $archive->request->get('source', '');
+        $id     = (string) $archive->request->get('id', '');
+        $result = ['code' => 1, 'error' => '参数错误'];
+        if (in_array($source, ['Netease', 'QQMusic', 'Kugou'], true) && $id !== '') {
+            try {
+                if (!class_exists('MusicParserFactory', false)) {
+                    require_once __DIR__ . '/libs/MusicParser.php';
+                }
+                MusicParserFactory::init(new FileCache(), new HttpClient());
+                // 走 refreshMusicUrl(sync=true)：开启本地下载时同步下载完成后再返回，
+                // 避免前端拿到远程 URL 再次失败形成循环
+                $data = MusicParserFactory::refreshMusicUrl($source, $id, true);
+                if (!empty($data['url'])) {
+                    $slim = MusicHelper::slim($data);
+                    $result = ['code' => 0, 'data' => [
+                        'url'    => $slim['url'] ?? '',
+                        'name'   => $slim['name'] ?? '',
+                        'artist' => $slim['artist'] ?? '',
+                        'pic'    => $slim['pic'] ?? '',
+                    ]];
+                } else {
+                    $result = ['code' => 1, 'error' => '获取失败'];
+                }
+            } catch (\Throwable $e) {
+                $result = ['code' => 1, 'error' => '服务器错误'];
+            }
+        }
+        echo json_encode($result);
         exit;
     }
 
@@ -350,4 +402,234 @@ class Add_Config
     {  
         Typecho_Widget::widget('Widget_Options')->add_body();  
     }
+}
+
+/**
+ * 获取当前主题版本号（读取主题 index.php 的 @version 注释）
+ *
+ * @return string 版本号，失败时返回空字符串
+ */
+function xproGetThemeVersion(): string
+{
+    $indexFile = __DIR__ . '/index.php';
+    if (!is_file($indexFile)) {
+        return '';
+    }
+    $content = (string) file_get_contents($indexFile);
+    if (preg_match('/@version\s+([0-9A-Za-z._-]+)/', $content, $matches)) {
+        return trim($matches[1]);
+    }
+    return '';
+}
+
+/**
+ * 规范化版本号（去掉 v 前缀并补齐三段式），便于版本比较
+ *
+ * @param string $version 原始版本号
+ * @return string
+ */
+function xproNormalizeVersion(string $version): string
+{
+    $version = ltrim(trim($version), 'vV');
+    if (preg_match('/^\d+(?:\.\d+)*/', $version, $matches)) {
+        $core = $matches[0];
+        $parts = explode('.', $core);
+        while (count($parts) < 3) {
+            $parts[] = '0';
+        }
+        $version = implode('.', $parts) . substr($version, strlen($core));
+    }
+    return $version;
+}
+
+/**
+ * 请求 GitHub 最新 Release 信息
+ *
+ * @param string $error 请求失败时的错误信息
+ * @return array|null 包含 tag_name、html_url、download_url 的数组，失败时返回 null
+ */
+function xproFetchLatestRelease(string &$error): ?array
+{
+    if (!function_exists('curl_init')) {
+        $error = 'PHP 未启用 cURL 扩展';
+        return null;
+    }
+
+    // 获取最新 Release 的 Tag 名（即版本号）
+    $api = 'https://api.github.com/repos/Astrsource/XPro-For-Typecho_Theme/releases/latest';
+    $ch = curl_init();
+    curl_setopt_array($ch, [
+        CURLOPT_URL            => $api,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT        => 8,
+        CURLOPT_USERAGENT      => 'XPro-Theme-Version-Check',
+        CURLOPT_HTTPHEADER     => ['Accept: application/vnd.github+json'],
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYHOST => false,
+    ]);
+    $resp = curl_exec($ch);
+    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
+    if ($resp === false || $httpCode !== 200) {
+        $error = 'GitHub API 请求失败（HTTP ' . $httpCode . '）';
+        return null;
+    }
+
+    // 解析返回的 JSON，其中的 tag_name 字段就是版本号
+    $data = json_decode((string) $resp, true);
+    if (!is_array($data) || empty($data['tag_name']) || !is_string($data['tag_name'])) {
+        $error = 'GitHub API 返回数据解析失败';
+        return null;
+    }
+
+    $tagName = trim($data['tag_name']);
+    $htmlUrl = isset($data['html_url']) && is_string($data['html_url']) ? $data['html_url'] : '';
+
+    // 优先使用 Release 附件下载地址，无附件时回退到对应标签的源码压缩包
+    $downloadUrl = '';
+    if (!empty($data['assets']) && is_array($data['assets'])) {
+        foreach ($data['assets'] as $asset) {
+            if (!empty($asset['browser_download_url']) && is_string($asset['browser_download_url'])) {
+                $downloadUrl = $asset['browser_download_url'];
+                break;
+            }
+        }
+    }
+    if ($downloadUrl === '') {
+        $downloadUrl = 'https://github.com/Astrsource/XPro-For-Typecho_Theme/archive/refs/tags/'
+            . rawurlencode($tagName) . '.zip';
+    }
+
+    return [
+        'tag_name'     => $tagName,
+        'html_url'     => $htmlUrl,
+        'download_url' => $downloadUrl,
+    ];
+}
+
+/**
+ * 获取最新 Release 信息（带本地文件缓存）
+ *
+ * @return array{tag_name: ?string, html_url: string, download_url: string, error: string}
+ */
+function xproGetLatestRelease(): array
+{
+    $cacheFile = __DIR__ . '/libs/cache/github_theme_release.json';
+
+    // 手动点击「重新检测」时先清除缓存
+    if (isset($_GET['xpro_refresh_version'])) {
+        @unlink($cacheFile);
+    }
+
+    $cached = null;
+    if (is_file($cacheFile)) {
+        $data = json_decode((string) file_get_contents($cacheFile), true);
+        if (is_array($data)) {
+            $cached = $data;
+        }
+    }
+
+    if (is_array($cached) && ($cached['expires_at'] ?? 0) > time()) {
+        return [
+            'tag_name'     => isset($cached['tag_name']) && is_string($cached['tag_name']) && $cached['tag_name'] !== '' ? $cached['tag_name'] : null,
+            'html_url'     => isset($cached['html_url']) && is_string($cached['html_url']) ? $cached['html_url'] : '',
+            'download_url' => isset($cached['download_url']) && is_string($cached['download_url']) ? $cached['download_url'] : '',
+            'error'        => isset($cached['error']) && is_string($cached['error']) ? $cached['error'] : '',
+        ];
+    }
+
+    $error = '';
+    $release = xproFetchLatestRelease($error);
+
+    $cacheDir = dirname($cacheFile);
+    if (!is_dir($cacheDir)) {
+        @mkdir($cacheDir, 0755, true);
+    }
+
+    if ($release !== null) {
+        @file_put_contents($cacheFile, json_encode([
+            'tag_name'     => $release['tag_name'],
+            'html_url'     => $release['html_url'],
+            'download_url' => $release['download_url'],
+            'error'        => '',
+            'expires_at'   => time() + 36000,
+        ], JSON_UNESCAPED_UNICODE));
+        return [
+            'tag_name'     => $release['tag_name'],
+            'html_url'     => $release['html_url'],
+            'download_url' => $release['download_url'],
+            'error'        => '',
+        ];
+    }
+
+    // 请求失败：优先沿用旧缓存数据，并短时缓存失败状态避免频繁请求
+    $stale = [
+        'tag_name'     => is_array($cached) && !empty($cached['tag_name']) ? (string) $cached['tag_name'] : null,
+        'html_url'     => is_array($cached) && !empty($cached['html_url']) ? (string) $cached['html_url'] : '',
+        'download_url' => is_array($cached) && !empty($cached['download_url']) ? (string) $cached['download_url'] : '',
+    ];
+    @file_put_contents($cacheFile, json_encode([
+        'tag_name'     => $stale['tag_name'],
+        'html_url'     => $stale['html_url'],
+        'download_url' => $stale['download_url'],
+        'error'        => $error,
+        'expires_at'   => time() + 600,
+    ], JSON_UNESCAPED_UNICODE));
+    $stale['error'] = $error;
+    return $stale;
+}
+
+/**
+ * 输出版本更新提醒（当前版本、最新版本、GitHub 下载链接）
+ *
+ * @return void
+ */
+function xproThemeVersionNotice(): void
+{
+    $current = xproGetThemeVersion();
+    $release = xproGetLatestRelease();
+    $latest = $release['tag_name'];
+    $hasUpdate = false;
+
+    if ($current !== '' && $latest !== null) {
+        $hasUpdate = version_compare(
+            xproNormalizeVersion($latest),
+            xproNormalizeVersion($current),
+            '>'
+        );
+    }
+
+    $repoUrl = 'https://github.com/Astrsource/XPro-For-Typecho_Theme';
+    $actionUrl = Typecho_Common::url('options-theme.php', Helper::options()->adminUrl);
+    $refreshUrl = $actionUrl . '?xpro_refresh_version=1';
+    $downloadUrl = $release['download_url'] !== '' ? $release['download_url'] : $repoUrl;
+
+    if ($latest === null) {
+        $latestText  = '检测失败';
+        $statusText  = '暂时无法检测最新版本：' . $release['error'];
+        $statusColor = '#999';
+    } elseif ($current === '') {
+        $latestText  = $latest;
+        $statusText  = '无法读取当前主题版本号';
+        $statusColor = '#faad14';
+    } elseif ($hasUpdate) {
+        $latestText  = $latest;
+        $statusText  = '发现新版本 ' . $latest . '，请前往 GitHub 下载更新';
+        $statusColor = '#fa8c16';
+    } else {
+        $latestText  = $latest;
+        $statusText  = '✓ 当前已是最新版本';
+        $statusColor = '#52c41a';
+    }
+
+    echo '<div class="xpro-version-notice" style="margin-top:16px;padding-top:14px;border-top:1px solid #edf1f6;display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;">'
+        . '<div style="font-size:13px;color:#4b5563;line-height:1.9;">'
+        . '<div>当前版本：<strong style="color:#1f2937;">' . htmlspecialchars($current !== '' ? $current : '未知', ENT_QUOTES, 'UTF-8') . '</strong></div>'
+        . '<div>最新版本：<strong style="color:#1f2937;">' . htmlspecialchars($latestText, ENT_QUOTES, 'UTF-8') . '</strong>'
+        . '<a href="' . htmlspecialchars($refreshUrl, ENT_QUOTES, 'UTF-8') . '" style="margin-left:8px;font-size:12px;color:#1890ff;text-decoration:none;">重新检测</a></div>'
+        . '<div style="font-size:12px;color:' . $statusColor . ';">' . htmlspecialchars($statusText, ENT_QUOTES, 'UTF-8') . '</div>'
+        . '</div>'
+        . '<a class="backup-btn' . ($hasUpdate ? ' primary' : '') . '" href="' . htmlspecialchars($downloadUrl, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">GitHub 下载</a>'
+        . '</div>';
 }

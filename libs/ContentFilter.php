@@ -21,7 +21,7 @@ class ContentFilter
         'info'    => '<path d="M12 22C6.47715 22 2 17.5228 2 12 2 6.47715 6.47715 2 12 2 17.5228 2 22 6.47715 22 12 22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12 20 7.58172 16.4183 4 12 4 7.58172 4 4 7.58172 4 12 4 16.4183 7.58172 20 12 20ZM13 10.5V15H14V17H10V15H11V12.5H10V10.5H13ZM13.5 8C13.5 8.82843 12.8284 9.5 12 9.5 11.1716 9.5 10.5 8.82843 10.5 8 10.5 7.17157 11.1716 6.5 12 6.5 12.8284 6.5 13.5 7.17157 13.5 8Z"/>',
         'success' => '<path d="M10 15.172L19.192 5.979L20.607 7.393L10 18L3.393 11.393L4.807 9.979L10 15.172Z"/>',
         'warning' => '<path d="M12.866 3L21.392 18H4.359L12.866 3ZM12.866 5.5L6.428 16H19.179L12.866 5.5ZM11 10H13V14H11V10ZM11 15H13V17H11V15Z"/>',
-        'danger'  => '<path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20ZM11 15H13V17H11V15ZM11 7H13V13H11V7Z"/>',
+        'danger'  => '<path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12 20 7.58172 16.4183 4 12 4 7.58172 4 4 7.58172 4 12 4 16.4183 7.58172 20 12 20ZM11 15H13V17H11V15ZM11 7H13V13H11V7Z"/>',
     ];
     /** @var array<string, array> 文章/页面引用卡片静态缓存 */
     private static array $contentCache = [];
@@ -31,7 +31,7 @@ class ContentFilter
     private static bool $musicParserReady = false;
     /** @var array<string,string> 站点 URL 缓存（siteUrl / themeUrl） */
     private static array $musicUrlCache = [];
-    private const CONTENT_PLACEHOLDER_ICON = '<path d="M5 8V20H19V8H5ZM5 6H19V4H5V6ZM20 22H4C3.44772 22 3 21.5523 3 21V3C3 2.44772 3.44772 2 4 2H20C20.5523 2 21 2.44772 21 3V21C21 21.5523 20.5523 22 20 22ZM7 10H11V14H7V10ZM7 16H17V18H7V16ZM13 11H17V13H13V11Z"></path>';
+    private const CONTENT_PLACEHOLDER_ICON = '<path d="M5 8V20H19V8H5ZM5 6H19V4H5V6ZM20 22H4C3.44772 22 3 21.5523 3 21V3C3 2.44772 3.44772 2 4 2H20C20.5523 2 21 2.44772 21 3V21C21 21.5523 20.5523 22 20 22H4ZM7 10H11V14H7V10ZM7 16H17V18H7V16ZM13 11H17V13H13V11Z"></path>';
 
     /** 主解析入口：修复HyperDown、处理短代码、添加标题ID、包裹图片 */
     public static function parseContent($content, $widget, $lastResult = null): string
@@ -44,6 +44,7 @@ class ContentFilter
         );
         $html = self::handleShortcodes($html);
         $html = self::addHeadingIds($html);
+        $html = self::wrapTables($html);
         $html = self::wrapImages($html);
         return $html;
     }
@@ -110,14 +111,14 @@ class ContentFilter
         $html = preg_replace_callback('#(<p>)?\[abutton\b([^\]]*)\](.*?)\[/abutton\](</p>)?#is', function ($matches) {
             $attrs = self::parseAttributes($matches[2]); $inner = self::trimBr($matches[3]);
             $cls = self::buildButtonClass($attrs); $url = isset($attrs['url']) ? trim($attrs['url'], '`') : '#';
-            return '<a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" target="_blank" class="' . $cls . '" role="button">' . $inner . '</a>';
+            return self::keepParagraph($matches, 1, 4, '<a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" target="_blank" class="' . $cls . '" role="button">' . $inner . '</a>');
         }, $html);
         $html = preg_replace_callback('#(<p>)?\[button\b([^\]]*)\](.*?)\[/button\](</p>)?#is', function ($matches) {
             $attrs = self::parseAttributes($matches[2]); $inner = self::trimBr($matches[3]);
             $cls = self::buildButtonClass($attrs);
             $onclick = isset($attrs['onclick']) ? htmlspecialchars($attrs['onclick'], ENT_QUOTES, 'UTF-8') : '';
             $onclickAttr = $onclick !== '' ? ' onclick="' . $onclick . '"' : '';
-            return '<button type="button" class="' . $cls . '"' . $onclickAttr . '>' . $inner . '</button>';
+            return self::keepParagraph($matches, 1, 4, '<button type="button" class="' . $cls . '"' . $onclickAttr . '>' . $inner . '</button>');
         }, $html);
         return $html;
     }
@@ -139,7 +140,7 @@ class ContentFilter
             $title = htmlspecialchars($attrs['title'] ?? '折叠', ENT_QUOTES, 'UTF-8');
             $isOpen = isset($attrs['open']); $openClass = $isOpen ? ' is-open' : ''; $expanded = $isOpen ? 'true' : 'false';
             $replacement = '<div class="collapse' . $openClass . '" data-collapse><div class="collapse-header" role="button" tabindex="0" aria-expanded="' . $expanded . '"><span class="collapse-title">' . $title . '</span><span class="collapse-chevron" aria-hidden="true"></span></div><div class="collapse-body">' . $inner . '</div></div>';
-            $html = self::replaceOnce($html, $matches[0], $replacement);
+            $html = self::replaceOnce($html, $matches[0], self::keepParagraph($matches, 1, 6, $replacement));
         }
         return $html;
     }
@@ -181,7 +182,7 @@ class ContentFilter
                 $panels[] = '<div class="' . $panelClass . '" data-panel="' . $tabId . '" id="panel-' . $tabId . '" role="tabpanel" aria-labelledby="tab-' . $tabId . '">' . $t['content'] . '</div>';
             }
             $replacement = '<div class="tabs" data-tabs><div class="tabs-nav" role="tablist" aria-label="选项卡">' . implode('', $navItems) . '</div>' . implode('', $panels) . '</div>';
-            $html = self::replaceOnce($html, $matches[0], $replacement);
+            $html = self::replaceOnce($html, $matches[0], self::keepParagraph($matches, 1, 6, $replacement));
         }
         return $html;
     }
@@ -204,7 +205,7 @@ class ContentFilter
                     . ($title ? '<h4 class="timeline-title">' . $title . '</h4>' : '') . $eContent . '</div></li>';
             }
             $replacement = '<ol class="timeline">' . implode('', $items) . '</ol>';
-            $html = self::replaceOnce($html, $matches[0], $replacement);
+            $html = self::replaceOnce($html, $matches[0], self::keepParagraph($matches, 1, 6, $replacement));
         }
         return $html;
     }
@@ -220,7 +221,7 @@ class ContentFilter
             $icon = self::$alertIcons[$type]; $role = ($type === 'warning' || $type === 'danger') ? 'alert' : 'status';
             $titleHtml = $title !== '' ? '<p class="alert-title">' . $title . '</p>' : '';
             $replacement = '<div class="alert alert-' . $type . '" role="' . $role . '"><div class="alert-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24">' . $icon . '</svg></div><div class="alert-body">' . $titleHtml . '<p class="alert-text">' . $content . '</p></div></div>';
-            $html = self::replaceOnce($html, $matches[0], $replacement);
+            $html = self::replaceOnce($html, $matches[0], self::keepParagraph($matches, 1, 6, $replacement));
         }
         return $html;
     }
@@ -232,7 +233,7 @@ class ContentFilter
             $attrs = self::parseAttributes($matches[2]); $label = htmlspecialchars($attrs['label'] ?? '', ENT_QUOTES, 'UTF-8');
             $value = (int) ($attrs['value'] ?? 0); $value = max(0, min(100, $value));
             $color = in_array($attrs['color'] ?? '', ['success', 'warning', 'danger'], true) ? ' is-' . $attrs['color'] : '';
-            return '<div class="progress-row"><span class="progress-row-label">' . $label . '</span><progress class="progress' . $color . '" value="' . $value . '" max="100"></progress><span class="progress-row-value">' . $value . '%</span></div>';
+            return self::keepParagraph($matches, 1, 3, '<div class="progress-row"><span class="progress-row-label">' . $label . '</span><progress class="progress' . $color . '" value="' . $value . '" max="100"></progress><span class="progress-row-value">' . $value . '%</span></div>');
         }, $html);
     }
 
@@ -269,7 +270,7 @@ class ContentFilter
                 $items[] = '<a href="' . $escUrl . '" data-fancybox="' . $gid . '" data-type="image" data-caption="' . $escCap . '"' . $extraAttrs . $arStyle . '><figure><img src="' . $escUrl . '" alt="' . $escCap . '" loading="lazy"><figcaption>' . $escCap . '</figcaption></figure></a>';
             }
             $label = $isAlbum ? ' aria-label="相册，共 ' . $total . ' 张"' : ''; $visibleAttr = ($isAlbum) ? ' data-visible="' . $visible . '"' : '';
-            return '<div class="gallery cols-' . $cols . '"' . $visibleAttr . $label . '>' . implode('', $items) . '</div>';
+            return self::keepParagraph($matches, 1, 6, '<div class="gallery cols-' . $cols . '"' . $visibleAttr . $label . '>' . implode('', $items) . '</div>');
         }, $html);
     }
 
@@ -285,13 +286,13 @@ class ContentFilter
             $source = htmlspecialchars($attrs['source'] ?? '网盘', ENT_QUOTES, 'UTF-8');
             $codeHtml = $code !== '' ? '<span class="download-card-tag">提取码: ' . $code . '</span>' : '';
             $copyBtnHtml = $code !== '' ? '<button class="download-card-btn copy-btn" type="button" data-copy="' . $code . '" aria-label="复制提取码 ' . $code . '"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 6V3C7 2.44772 7.44772 2 8 2H20C20.5523 2 21 2.44772 21 3V17C21 17.5523 20.5523 18 20 18H17V21C17 21.5523 16.5523 22 16 22H4C3.44772 22 3 21.5523 3 21V7C3 6.44772 3.44772 6 4 6H7ZM5 8V20H15V8H5ZM17 16H19V4H9V6H16C16.5523 6 17 6.44772 17 7V16Z"/></svg></button>' : '';
-            return '<div class="download-card"><div class="download-card-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M3 19H21V21H3V19ZM13 13.1716L17.9497 8.22168L19.3639 9.63589L12 17L4.63614 9.63589L6.05025 8.22168L11 13.1716V1H13V13.1716Z"/></svg></div>'
+            return self::keepParagraph($matches, 1, 3, '<div class="download-card"><div class="download-card-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M3 19H21V21H3V19ZM13 13.1716L17.9497 8.22168L19.3639 9.63589L12 17L4.63614 9.63589L6.05025 8.22168L11 13.1716V1H13V13.1716Z"/></svg></div>'
                 . '<div class="download-card-body"><div class="download-card-meta"><span class="download-card-name">' . $name . '</span>'
                 . ($size !== '' ? '<span class="download-card-size">' . $size . '</span>' : '') . '</div>'
                 . '<div class="download-card-source"><span class="download-card-tag">' . $source . '</span>' . $codeHtml . '</div></div>'
                 . '<div class="download-card-actions">' . $copyBtnHtml
                 . '<a href="' . $url . '" class="download-card-btn primary" target="_blank" rel="noopener noreferrer" aria-label="下载">'
-                . '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19H21V21H3V19ZM13 13.1716L17.9497 8.22168L19.3639 9.63589L12 17L4.63614 9.63589L6.05025 8.22168L11 13.1716V1H13V13.1716Z"/></svg></a></div></div>';
+                . '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19H21V21H3V19ZM13 13.1716L17.9497 8.22168L19.3639 9.63589L12 17L4.63614 9.63589L6.05025 8.22168L11 13.1716V1H13V13.1716Z"/></svg></a></div></div>');
         }, $html);
     }
 
@@ -300,10 +301,10 @@ class ContentFilter
     {
         return preg_replace_callback('#(<p>)?\[github\s+repo\s*=\s*"([^"]+)"\](<\/p>)?#i', function ($matches) {
             $repo = htmlspecialchars(trim($matches[2]), ENT_QUOTES, 'UTF-8');
-            if (!str_contains($repo, '/')) return '<div class="github-card" style="border-color:var(--error);"><p class="github-card-desc">GitHub 仓库格式错误，应为 owner/repo</p></div>';
+            if (!str_contains($repo, '/')) return self::keepParagraph($matches, 1, 3, '<div class="github-card" style="border-color:var(--error);"><p class="github-card-desc">GitHub 仓库格式错误，应为 owner/repo</p></div>');
             $cacheData = self::getGithubCache($repo);
-            if ($cacheData !== null) return self::buildGithubCardHtml($repo, $cacheData, true);
-            return self::buildGithubCardSkeleton($repo);
+            if ($cacheData !== null) return self::keepParagraph($matches, 1, 3, self::buildGithubCardHtml($repo, $cacheData, true));
+            return self::keepParagraph($matches, 1, 3, self::buildGithubCardSkeleton($repo));
         }, $html);
     }
 
@@ -332,27 +333,28 @@ class ContentFilter
         $langColor = self::getLangColor($data['language'] ?? '');
         $cachedAttr = $cached ? ' data-cached="true"' : '';
         $langHtml = $lang !== '' ? '<div class="github-card-lang"><span class="github-card-lang-dot" style="--lang-color:' . $langColor . '"></span><span class="github-card-lang-name">' . $lang . '</span></div>' : '';
-        return '<a class="github-card"' . $cachedAttr . ' data-repo="' . $repo . '" href="' . $url . '" target="_blank" rel="noopener noreferrer">'
+        // 使用 div 而非 a：卡片内含块级元素，<a> 包裹 <div> 会被浏览器强制拆开导致 DOM 错乱
+        return '<div class="github-card"' . $cachedAttr . ' data-repo="' . $repo . '" data-href="' . $url . '" role="link" tabindex="0">'
             . '<div class="github-card-header"><svg class="github-card-logo" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.87 8.17 6.84 9.5.5.08.66-.23.66-.5v-1.69c-2.77.6-3.36-1.34-3.36-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.87 1.52 2.34 1.07 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.92 0-1.11.38-2 1.03-2.71-.1-.25-.45-1.29.1-2.64 0 0 .84-.27 2.75 1.02.79-.22 1.65-.33 2.5-.33.85 0 1.71.11 2.5.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.35.2 2.39.1 2.64.65.71 1.03 1.6 1.03 2.71 0 3.82-2.34 4.66-4.57 4.91.36.31.69.92.69 1.85V21c0 .27.16.59.67.5C19.14 20.16 22 16.42 22 12A10 10 0 0012 2z"/></svg>'
             . '<div class="github-card-repo"><span class="github-card-owner">' . $owner . '</span><span class="github-card-sep">/</span><span class="github-card-name">' . $name . '</span></div></div>'
             . ($desc !== '' ? '<p class="github-card-desc">' . $desc . '</p>' : '<p class="github-card-desc"></p>') . $langHtml
             . '<div class="github-card-stats">'
             . '<span class="github-card-stat" aria-label="Stars"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg><span class="github-card-stat-num" data-stat="stars">' . $stars . '</span></span>'
-            . '<span class="github-card-stat" aria-label="Forks"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6C9 7.30622 8.16519 8.41746 7 8.82929V9C7 10.1046 7.89543 11 9 11H15C16.1046 11 17 10.1046 17 9V8.82929C15.8348 8.41746 15 7.30622 15 6C15 4.34315 16.3431 3 18 3C19.6569 3 21 4.34315 21 6C21 7.30622 20.1652 8.41746 19 8.82929V9C19 11.2091 17.2091 13 15 13H13V15.1707C14.1652 15.5825 15 16.6938 15 18C15 19.6569 13.6569 21 12 21C10.3431 21 9 19.6569 9 18C9 16.6938 9.83481 15.5825 11 15.1707V13H9C6.79086 13 5 11.2091 5 9V8.82929C3.83481 8.41746 3 7.30622 3 6C3 4.34315 4.34315 3 6 3C7.65685 3 9 4.34315 9 6Z"/></svg><span class="github-card-stat-num" data-stat="forks">' . $forks . '</span></span></div></a>';
+            . '<span class="github-card-stat" aria-label="Forks"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6C9 7.30622 8.16519 8.41746 7 8.82929V9C7 10.1046 7.89543 11 9 11H15C16.1046 11 17 10.1046 17 9V8.82929C15.8348 8.41746 15 7.30622 15 6C15 4.34315 16.3431 3 18 3C19.6569 3 21 4.34315 21 6C21 7.30622 20.1652 8.41746 19 8.82929V9C19 11.2091 17.2091 13 15 13H13V15.1707C14.1652 15.5825 15 16.6938 15 18C15 19.6569 13.6569 21 12 21C10.3431 21 9 19.6569 9 18C9 16.6938 9.83481 15.5825 11 15.1707V13H9C6.79086 13 5 11.2091 5 9V8.82929C3.83481 8.41746 3 7.30622 3 6C3 4.34315 4.34315 3 6 3C7.65685 3 9 4.34315 9 6Z"/></svg><span class="github-card-stat-num" data-stat="forks">' . $forks . '</span></span></div></div>';
     }
 
     /** 构建 GitHub 骨架卡片 */
     private static function buildGithubCardSkeleton(string $repo): string
     {
         $url = 'https://github.com/' . $repo;
-        return '<a class="github-card" data-repo="' . $repo . '" href="' . $url . '" target="_blank" rel="noopener noreferrer">'
+        return '<div class="github-card" data-repo="' . $repo . '" data-href="' . $url . '" role="link" tabindex="0">'
             . '<div class="github-card-header"><svg class="github-card-logo" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.87 8.17 6.84 9.5.5.08.66-.23.66-.5v-1.69c-2.77.6-3.36-1.34-3.36-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.87 1.52 2.34 1.07 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.92 0-1.11.38-2 1.03-2.71-.1-.25-.45-1.29.1-2.64 0 0 .84-.27 2.75 1.02.79-.22 1.65-.33 2.5-.33.85 0 1.71.11 2.5.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.35.2 2.39.1 2.64.65.71 1.03 1.6 1.03 2.71 0 3.82-2.34 4.66-4.57 4.91.36.31.69.92.69 1.85V21c0 .27.16.59.67.5C19.14 20.16 22 16.42 22 12A10 10 0 0012 2z"/></svg>'
             . '<div class="github-card-repo"><span class="github-card-owner"></span><span class="github-card-sep">/</span><span class="github-card-name"></span></div></div>'
             . '<p class="github-card-desc"></p>'
             . '<div class="github-card-lang"><span class="github-card-lang-dot" style="--lang-color:#4F5D95;"></span><span class="github-card-lang-name"></span></div>'
             . '<div class="github-card-stats">'
             . '<span class="github-card-stat" aria-label="Stars"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg><span class="github-card-stat-num" data-stat="stars">--</span></span>'
-            . '<span class="github-card-stat" aria-label="Forks"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6C9 7.30622 8.16519 8.41746 7 8.82929V9C7 10.1046 7.89543 11 9 11H15C16.1046 11 17 10.1046 17 9V8.82929C15.8348 8.41746 15 7.30622 15 6C15 4.34315 16.3431 3 18 3C19.6569 3 21 4.34315 21 6C21 7.30622 20.1652 8.41746 19 8.82929V9C19 11.2091 17.2091 13 15 13H13V15.1707C14.1652 15.5825 15 16.6938 15 18C15 19.6569 13.6569 21 12 21C10.3431 21 9 19.6569 9 18C9 16.6938 9.83481 15.5825 11 15.1707V13H9C6.79086 13 5 11.2091 5 9V8.82929C3.83481 8.41746 3 7.30622 3 6C3 4.34315 4.34315 3 6 3C7.65685 3 9 4.34315 9 6Z"/></svg><span class="github-card-stat-num" data-stat="forks">--</span></span></div></a>';
+            . '<span class="github-card-stat" aria-label="Forks"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6C9 7.30622 8.16519 8.41746 7 8.82929V9C7 10.1046 7.89543 11 9 11H15C16.1046 11 17 10.1046 17 9V8.82929C15.8348 8.41746 15 7.30622 15 6C15 4.34315 16.3431 3 18 3C19.6569 3 21 4.34315 21 6C21 7.30622 20.1652 8.41746 19 8.82929V9C19 11.2091 17.2091 13 15 13H13V15.1707C14.1652 15.5825 15 16.6938 15 18C15 19.6569 13.6569 21 12 21C10.3431 21 9 19.6569 9 18C9 16.6938 9.83481 15.5825 11 15.1707V13H9C6.79086 13 5 11.2091 5 9V8.82929C3.83481 8.41746 3 7.30622 3 6C3 4.34315 4.34315 3 6 3C7.65685 3 9 4.34315 9 6Z"/></svg><span class="github-card-stat-num" data-stat="forks">--</span></span></div></div>';
     }
 
     /** 格式化 GitHub 数字 */
@@ -374,16 +376,16 @@ class ContentFilter
                 $bvid = htmlspecialchars(trim($attrs['bv']), ENT_QUOTES, 'UTF-8');
                 $href = 'https://www.bilibili.com/video/' . $bvid; $attrStr = ' data-bvid="' . $bvid . '"';
                 $cacheData = self::getBiliCache('bili_video_bv_' . $bvid);
-                if ($cacheData !== null) return self::buildBiliCardHtml($bvid, $href, $attrStr, $cacheData, true);
-                return self::buildBiliCardSkeleton($bvid, $href, $attrStr);
+                if ($cacheData !== null) return self::keepParagraph($matches, 1, 3, self::buildBiliCardHtml($bvid, $href, $attrStr, $cacheData, true));
+                return self::keepParagraph($matches, 1, 3, self::buildBiliCardSkeleton($bvid, $href, $attrStr));
             } elseif (!empty($attrs['aid'])) {
                 $aid = htmlspecialchars(trim($attrs['aid']), ENT_QUOTES, 'UTF-8');
                 $href = 'https://www.bilibili.com/video/av' . $aid; $attrStr = ' data-aid="' . $aid . '"';
                 $cacheData = self::getBiliCache('bili_video_av_' . $aid);
-                if ($cacheData !== null) return self::buildBiliCardHtml('', $href, $attrStr, $cacheData, true);
-                return self::buildBiliCardSkeleton('', $href, $attrStr);
+                if ($cacheData !== null) return self::keepParagraph($matches, 1, 3, self::buildBiliCardHtml('', $href, $attrStr, $cacheData, true));
+                return self::keepParagraph($matches, 1, 3, self::buildBiliCardSkeleton('', $href, $attrStr));
             }
-            return '<div class="bili-card" style="border-color:var(--error);"><p class="bili-card-desc">B站卡片需要指定 bv 或 aid 参数</p></div>';
+            return self::keepParagraph($matches, 1, 3, '<div class="bili-card" style="border-color:var(--error);"><p class="bili-card-desc">B站卡片需要指定 bv 或 aid 参数</p></div>');
         }, $html);
     }
 
@@ -415,7 +417,8 @@ class ContentFilter
         $coverImg = $pic ? '<img class="no-fancybox" alt="' . $title . '" loading="lazy" referrerpolicy="no-referrer" src="' . $pic . '">' : '<img alt="" loading="lazy" referrerpolicy="no-referrer">';
         $upAvatar = $upFace ? '<img class="no-fancybox" alt="' . $upName . '" loading="lazy" referrerpolicy="no-referrer" src="' . $upFace . '">' : '<img alt="" loading="lazy" referrerpolicy="no-referrer">';
         $bs = '<svg class="icon" viewBox="0 0 24 24"><path d="M7.17157 2.75737L10.414 5.99948H13.585L16.8284 2.75737C17.219 2.36685 17.8521 2.36685 18.2426 2.75737C18.6332 3.1479 18.6332 3.78106 18.2426 4.17158L16.414 5.99948L18.5 6.00001C20.433 6.00001 22 7.56701 22 9.50001V17.5C22 19.433 20.433 21 18.5 21H5.5C3.567 21 2 19.433 2 17.5V9.50001C2 7.56701 3.567 6.00001 5.5 6.00001L7.585 5.99948L5.75736 4.17158C5.36684 3.78106 5.36684 3.1479 5.75736 2.75737C6.14788 2.36685 6.78105 2.36685 7.17157 2.75737ZM18.5 8.00001H5.5C4.7203 8.00001 4.07955 8.5949 4.00687 9.35555L4 9.50001V17.5C4 18.2797 4.59489 18.9205 5.35554 18.9931L5.5 19H18.5C19.2797 19 19.9204 18.4051 19.9931 17.6445L20 17.5V9.50001C20 8.67158 19.3284 8.00001 18.5 8.00001ZM8 11C8.55228 11 9 11.4477 9 12V14C9 14.5523 8.55228 15 8 15C7.44772 15 7 14.5523 7 14V12C7 11.4477 7.44772 11 8 11ZM16 11C16.5523 11 17 11.4477 17 12V14C17 14.5523 16.5523 15 16 15C15.4477 15 15 14.5523 15 14V12C15 11.4477 15.4477 11 16 11Z" /></svg>';
-        return '<a class="bili-card"' . $cachedAttr . $attrStr . ' href="' . $href . '" target="_blank" rel="noopener noreferrer" aria-label="哔哩哔哩视频：' . $title . '">'
+        // 使用 div 而非 a：卡片内含块级元素，<a> 包裹 <div> 会被浏览器强制拆开导致 DOM 错乱
+        return '<div class="bili-card"' . $cachedAttr . $attrStr . ' data-href="' . $href . '" role="link" tabindex="0" aria-label="哔哩哔哩视频：' . $title . '">'
             . '<div class="bili-card-cover">' . $coverImg
             . '<span class="bili-card-cover-play" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M12 22C6.477 22 2 17.523 2 12S6.477 2 12 2s10 4.477 10 10-4.477 10-10 10zm0-2a8 8 0 100-16 8 8 0 000 16zM10 8L16 12L10 16V8z"/></svg></span>'
             . '<span class="bili-card-source" aria-hidden="true">' . $bs . '哔哩哔哩</span>'
@@ -429,14 +432,14 @@ class ContentFilter
             . '<span class="bili-card-stat" aria-label="弹幕数"><svg class="icon" viewBox="0 0 24 24"><path d="M2 4h20v12H2V4zm2 2v8h16V6H4zm2 2h4v2H6V8zm6 0h4v2h-4V8zm-6 4h8v2H6v-2zm10 0h2v2h-2v-2zM2 18h20v2H2v-2z"/></svg><span class="bili-card-stat-num">' . $danmaku . '</span></span>'
             . '<span class="bili-card-stat" aria-label="点赞数"><svg class="icon" viewBox="0 0 24 24"><path d="M2 8.99997H5V21H2C1.44772 21 1 20.5523 1 20V9.99997C1 9.44769 1.44772 8.99997 2 8.99997ZM7.29289 7.70708L13.6934 1.30661C13.8693 1.13066 14.1479 1.11087 14.3469 1.26016L15.1995 1.8996C15.6842 2.26312 15.9026 2.88253 15.7531 3.46966L14.5998 7.99997H21C22.1046 7.99997 23 8.8954 23 9.99997V12.1043C23 12.3656 22.9488 12.6243 22.8494 12.8658L19.755 20.3807C19.6007 20.7554 19.2355 21 18.8303 21H8C7.44772 21 7 20.5523 7 20V8.41419C7 8.14897 7.10536 7.89462 7.29289 7.70708Z"/></svg><span class="bili-card-stat-num">' . $like . '</span></span>'
             . '<span class="bili-card-stat" aria-label="投币数"><svg class="icon" viewBox="0 0 26 26"><path fill-rule="evenodd" clip-rule="evenodd" d="M14.045 25.5454C7.69377 25.5454 2.54504 20.3967 2.54504 14.0454C2.54504 7.69413 7.69377 2.54541 14.045 2.54541C20.3963 2.54541 25.545 7.69413 25.545 14.0454C25.545 17.0954 24.3334 20.0205 22.1768 22.1771C20.0201 24.3338 17.095 25.5454 14.045 25.5454ZM9.66202 6.81624H18.2761C18.825 6.81624 19.27 7.22183 19.27 7.72216C19.27 8.22248 18.825 8.62807 18.2761 8.62807H14.95V10.2903C17.989 10.4444 20.3766 12.9487 20.3855 15.9916V17.1995C20.3854 17.6997 19.9799 18.1052 19.4796 18.1052C18.9793 18.1052 18.5738 17.6997 18.5737 17.1995V15.9916C18.5667 13.9478 16.9882 12.2535 14.95 12.1022V20.5574C14.95 21.0577 14.5444 21.4633 14.0441 21.4633C13.5437 21.4633 13.1382 21.0577 13.1382 20.5574V12.1022C11.1 12.2535 9.52148 13.9478 9.51448 15.9916V17.1995C9.5144 17.6997 9.10883 18.1052 8.60856 18.1052C8.1083 18.1052 7.70273 17.6997 7.70265 17.1995V15.9916C7.71158 12.9487 10.0992 10.4444 13.1382 10.2903V8.62807H9.66202C9.11309 8.62807 8.66809 8.22248 8.66809 7.72216C8.66809 7.22183 9.11309 6.81624 9.66202 6.81624Z" fill="currentColor"/></svg><span class="bili-card-stat-num">' . $coin . '</span></span>'
-            . '</div></div></a>';
+            . '</div></div></div>';
     }
 
     /** B站骨架卡片 */
     private static function buildBiliCardSkeleton(string $bvid, string $href, string $attrStr): string
     {
         $bs = '<svg class="icon" viewBox="0 0 24 24"><path d="M7.17157 2.75737L10.414 5.99948H13.585L16.8284 2.75737C17.219 2.36685 17.8521 2.36685 18.2426 2.75737C18.6332 3.1479 18.6332 3.78106 18.2426 4.17158L16.414 5.99948L18.5 6.00001C20.433 6.00001 22 7.56701 22 9.50001V17.5C22 19.433 20.433 21 18.5 21H5.5C3.567 21 2 19.433 2 17.5V9.50001C2 7.56701 3.567 6.00001 5.5 6.00001L7.585 5.99948L5.75736 4.17158C5.36684 3.78106 5.36684 3.1479 5.75736 2.75737C6.14788 2.36685 6.78105 2.36685 7.17157 2.75737ZM18.5 8.00001H5.5C4.7203 8.00001 4.07955 8.5949 4.00687 9.35555L4 9.50001V17.5C4 18.2797 4.59489 18.9205 5.35554 18.9931L5.5 19H18.5C19.2797 19 19.9204 18.4051 19.9931 17.6445L20 17.5V9.50001C20 8.67158 19.3284 8.00001 18.5 8.00001ZM8 11C8.55228 11 9 11.4477 9 12V14C9 14.5523 8.55228 15 8 15C7.44772 15 7 14.5523 7 14V12C7 11.4477 7.44772 11 8 11ZM16 11C16.5523 11 17 11.4477 17 12V14C17 14.5523 16.5523 15 16 15C15.4477 15 15 14.5523 15 14V12C15 11.4477 15.4477 11 16 11Z" /></svg>';
-        return '<a class="bili-card"' . $attrStr . ' href="' . $href . '" target="_blank" rel="noopener noreferrer" aria-label="哔哩哔哩视频">'
+        return '<div class="bili-card"' . $attrStr . ' data-href="' . $href . '" role="link" tabindex="0" aria-label="哔哩哔哩视频">'
             . '<div class="bili-card-cover"><img class="no-fancybox" alt="" loading="lazy" referrerpolicy="no-referrer">'
             . '<span class="bili-card-cover-play" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M12 22C6.477 22 2 17.523 2 12S6.477 2 12 2s10 4.477 10 10-4.477 10-10 10zm0-2a8 8 0 100-16 8 8 0 000 16zM10 8L16 12L10 16V8z"/></svg></span>'
             . '<span class="bili-card-source" aria-hidden="true">' . $bs . '哔哩哔哩</span>'
@@ -449,7 +452,7 @@ class ContentFilter
             . '<span class="bili-card-stat" aria-label="弹幕数"><svg class="icon" viewBox="0 0 24 24"><path d="M2 4h20v12H2V4zm2 2v8h16V6H4zm2 2h4v2H6V8zm6 0h4v2h-4V8zm-6 4h8v2H6v-2zm10 0h2v2h-2v-2zM2 18h20v2H2v-2z"/></svg><span class="bili-card-stat-num"></span></span>'
             . '<span class="bili-card-stat" aria-label="点赞数"><svg class="icon" viewBox="0 0 24 24"><path d="M2 8.99997H5V21H2C1.44772 21 1 20.5523 1 20V9.99997C1 9.44769 1.44772 8.99997 2 8.99997ZM7.29289 7.70708L13.6934 1.30661C13.8693 1.13066 14.1479 1.11087 14.3469 1.26016L15.1995 1.8996C15.6842 2.26312 15.9026 2.88253 15.7531 3.46966L14.5998 7.99997H21C22.1046 7.99997 23 8.8954 23 9.99997V12.1043C23 12.3656 22.9488 12.6243 22.8494 12.8658L19.755 20.3807C19.6007 20.7554 19.2355 21 18.8303 21H8C7.44772 21 7 20.5523 7 20V8.41419C7 8.14897 7.10536 7.89462 7.29289 7.70708Z"/></svg><span class="bili-card-stat-num"></span></span>'
             . '<span class="bili-card-stat" aria-label="投币数"><svg class="icon" viewBox="0 0 26 26"><path fill-rule="evenodd" clip-rule="evenodd" d="M14.045 25.5454C7.69377 25.5454 2.54504 20.3967 2.54504 14.0454C2.54504 7.69413 7.69377 2.54541 14.045 2.54541C20.3963 2.54541 25.545 7.69413 25.545 14.0454C25.545 17.0954 24.3334 20.0205 22.1768 22.1771C20.0201 24.3338 17.095 25.5454 14.045 25.5454ZM9.66202 6.81624H18.2761C18.825 6.81624 19.27 7.22183 19.27 7.72216C19.27 8.22248 18.825 8.62807 18.2761 8.62807H14.95V10.2903C17.989 10.4444 20.3766 12.9487 20.3855 15.9916V17.1995C20.3854 17.6997 19.9799 18.1052 19.4796 18.1052C18.9793 18.1052 18.5738 17.6997 18.5737 17.1995V15.9916C18.5667 13.9478 16.9882 12.2535 14.95 12.1022V20.5574C14.95 21.0577 14.5444 21.4633 14.0441 21.4633C13.5437 21.4633 13.1382 21.0577 13.1382 20.5574V12.1022C11.1 12.2535 9.52148 13.9478 9.51448 15.9916V17.1995C9.5144 17.6997 9.10883 18.1052 8.60856 18.1052C8.1083 18.1052 7.70273 17.6997 7.70265 17.1995V15.9916C7.71158 12.9487 10.0992 10.4444 13.1382 10.2903V8.62807H9.66202C9.11309 8.62807 8.66809 8.22248 8.66809 7.72216C8.66809 7.22183 9.11309 6.81624 9.66202 6.81624Z" fill="currentColor"/></svg><span class="bili-card-stat-num"></span></span>'
-            . '</div></div></a>';
+            . '</div></div></div>';
     }
 
     private static function formatBiliDuration(int $seconds): string { $m = floor($seconds / 60); $s = $seconds % 60; return $m . ':' . str_pad((string) $s, 2, '0', STR_PAD_LEFT); }
@@ -518,7 +521,7 @@ class ContentFilter
             $card = ($item !== null && !empty($item['name']) && !empty($item['url']))
                 ? self::buildMusicCard($item)
                 : '<div class="music-card" style="border-color:var(--error);"><p class="music-card-desc">音乐卡片解析失败，请检查短代码参数或稍后重试</p></div>';
-            $html = self::replaceOnce($html, $match[0], $card);
+            $html = self::replaceOnce($html, $match[0], self::keepParagraph($match, 1, 4, $card));
         }
         return $html;
     }
@@ -583,8 +586,14 @@ class ContentFilter
         if ($pic === '') {
             $pic = htmlspecialchars(self::musicFallbackPic(), ENT_QUOTES, 'UTF-8');
         }
+        // 平台歌曲记录来源与 ID，供前端链接过期时重新获取
+        $source = (string) ($item['source'] ?? '');
+        $rawId  = (string) ($item['raw_id'] ?? '');
+        $refreshAttrs = ($source !== '' && $source !== 'manual' && $rawId !== '')
+            ? ' data-source="' . htmlspecialchars($source, ENT_QUOTES, 'UTF-8') . '" data-id="' . htmlspecialchars($rawId, ENT_QUOTES, 'UTF-8') . '"'
+            : '';
 
-        return '<div class="music-card" data-music-player data-audio="' . $audio . '">'
+        return '<div class="music-card"' . $refreshAttrs . ' data-music-player data-audio="' . $audio . '">'
             . '<div class="music-card-cover">'
             . '<img class="no-fancybox" src="' . $pic . '" alt="' . $title . ' - ' . $artist . '" loading="lazy">'
             . '</div>'
@@ -660,7 +669,7 @@ class ContentFilter
     private static function parsePostCard(string $html): string
     {
         return preg_replace_callback('#(<p>)?\[post\s+cid=["\']?(\d+)["\']?\s*\](</p>)?#i', function ($matches) {
-            return self::buildContentCard((int) $matches[2], 'post');
+            return self::keepParagraph($matches, 1, 3, self::buildContentCard((int) $matches[2], 'post'));
         }, $html);
     }
 
@@ -668,7 +677,7 @@ class ContentFilter
     private static function parsePageCard(string $html): string
     {
         return preg_replace_callback('#(<p>)?\[page\s+cid=["\']?(\d+)["\']?\s*\](</p>)?#i', function ($matches) {
-            return self::buildContentCard((int) $matches[2], 'page');
+            return self::keepParagraph($matches, 1, 3, self::buildContentCard((int) $matches[2], 'page'));
         }, $html);
     }
 
@@ -709,6 +718,31 @@ class ContentFilter
     private static function replaceOnce(string $html, string $search, string $replace): string
     { $pos = strpos($html, $search); if ($pos === false) return $html; return substr_replace($html, $replace, $pos, strlen($search)); }
 
+    /**
+     * 维护段落结构：短代码只匹配到段落一半时补回缺失的开/闭标签，
+     * 避免 <p> 标签失去配对导致 DOM 结构错乱
+     *
+     * - 匹配了段落开头的 <p> 但段落内还有其他内容（未匹配 </p>）：补回 <p>
+     * - 短代码位于段落中间（未匹配 <p> 但吞掉了 </p>）：补回 </p>
+     * - 独占整段（<p> 与 </p> 均匹配）：去掉 p 包裹，直接返回替换产物
+     *
+     * @param array $matches 正则匹配结果
+     * @param int $openIdx (<p>)? 捕获组索引
+     * @param int $closeIdx (</p>)? 捕获组索引
+     * @param string $replacement 短代码替换产物
+     * @return string
+     */
+    private static function keepParagraph(array $matches, int $openIdx, int $closeIdx, string $replacement): string
+    {
+        if (!empty($matches[$openIdx]) && empty($matches[$closeIdx])) {
+            return $matches[$openIdx] . $replacement;
+        }
+        if (empty($matches[$openIdx]) && !empty($matches[$closeIdx])) {
+            return $replacement . '</p>';
+        }
+        return $replacement;
+    }
+
     /** 解析短代码属性 */
     private static function parseAttributes(string $attrStr): array
     {
@@ -729,17 +763,112 @@ class ContentFilter
     private static function trimBr(string $content): string
     { return preg_replace('#^(\s*<br\s*/?>\s*)+|(\s*<br\s*/?>\s*)+$#i', '', trim($content)); }
 
+    /**
+     * 段落去包裹：去掉含图片或块级短代码产物（div）的 <p> 包裹，
+     * 避免 <div> 嵌入 <p> 造成 DOM 结构错乱。
+     *
+     * 通过标签深度扫描定位段落真正的结束 </p>，防止误匹配段落内
+     * 嵌套的 <p>/<div>/<a> 等块级结构（如引用卡片内部的标签）导致闭合标签丢失。
+     *
+     * @param string $html 正文内容
+     * @return string
+     */
+    private static function unwrapParagraphs(string $html): string
+    {
+        $offset = 0;
+        $guard  = 500;
+
+        while ($guard-- > 0 && preg_match('#<p\b[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $offset)) {
+            $pStart  = $m[0][1];
+            $tagLen  = strlen($m[0][0]);
+            $scanPos = $pStart + $tagLen;
+            $len     = strlen($html);
+            $depth   = 0;
+            $endPos  = -1;
+
+            // 自段落标签后扫描，按嵌套深度定位段落真正的 </p>
+            // 每个 < 位置截取到最近的 >（自适应长度），避免长标签（如卡片开标签）被固定截断导致识别失败
+            while ($scanPos < $len) {
+                $lt = strpos($html, '<', $scanPos);
+                if ($lt === false) {
+                    break;
+                }
+                $gt = strpos($html, '>', $lt);
+                $tag = $gt === false ? substr($html, $lt) : substr($html, $lt, $gt - $lt + 1);
+                if (preg_match('#^</(div|a|p|table|ul|ol|blockquote|pre|h[1-6])\b#i', $tag, $tm)) {
+                    if (strtolower($tm[1]) === 'p' && $depth === 0) {
+                        $endPos = $lt;
+                        break;
+                    }
+                    $depth--;
+                } elseif (preg_match('#^<(div|a|p|table|ul|ol|blockquote|pre|h[1-6])\b[^>]*>#i', $tag, $tm)) {
+                    $depth++;
+                }
+                $scanPos = $lt + 1;
+            }
+
+            if ($endPos < 0) {
+                // 异常段落（结构不完整）跳过，不中断后续段落的处理
+                $offset = $pStart + $tagLen;
+                continue;
+            }
+
+            $inner = substr($html, $pStart + $tagLen, $endPos - $pStart - $tagLen);
+            if (stripos($inner, '<img') !== false || stripos($inner, '<div') !== false) {
+                // 清理块级短代码产物（div）前后的冗余 <br>（段落内换行标记），div 为块级元素无需 br 分隔
+                $inner = preg_replace('#<br\s*/?>(?=\s*<div\b)#i', '', $inner);
+                $inner = preg_replace('#(</div>)\s*<br\s*/?>#i', '$1', $inner);
+                $html   = substr($html, 0, $pStart) . $inner . substr($html, $endPos + 4);
+                $offset = $pStart;
+            } else {
+                $offset = $endPos + 4;
+            }
+        }
+
+        return $html;
+    }
+
+    /** 为正文表格包裹 .table-wrapper，内容过宽时支持横向滚动 */
+    private static function wrapTables($html)
+    {
+        if (stripos($html, '<table') === false) {
+            return $html;
+        }
+        $protected = [];
+        // 保护代码块内容，避免其中出现的表格文本被误包裹
+        $html = preg_replace_callback('#<pre\b[^>]*>.*?</pre>#is', function ($m) use (&$protected) {
+            $id = count($protected);
+            $protected[$id] = $m[0];
+            return '<!--TABLE_PRE_PROTECTED_' . $id . '-->';
+        }, $html);
+        // 保护已手动包裹的表格，避免重复包裹
+        $html = preg_replace_callback('#<div class="table-wrapper"[^>]*>.*?</div>#is', function ($m) use (&$protected) {
+            $id = count($protected);
+            $protected[$id] = $m[0];
+            return '<!--TABLE_WRAPPED_PROTECTED_' . $id . '-->';
+        }, $html);
+        $html = preg_replace_callback('#<table\b[^>]*>.*?</table>#is', function ($matches) {
+            return '<div class="table-wrapper">' . $matches[0] . '</div>';
+        }, $html);
+        foreach ($protected as $id => $block) {
+            $html = str_replace('<!--TABLE_PRE_PROTECTED_' . $id . '-->', $block, $html);
+            $html = str_replace('<!--TABLE_WRAPPED_PROTECTED_' . $id . '-->', $block, $html);
+        }
+        return $html;
+    }
+
     /** 为正文图片包裹 <a data-fancybox> */
     private static function wrapImages($html)
     {
-        if (empty($html) || stripos($html, '<img') === false) return $html;
+        if (empty($html) || (stripos($html, '<img') === false && stripos($html, '<div') === false)) {
+            return $html;
+        }
         $protected = [];
         $html = preg_replace_callback('#<div class="gallery\b[^>]*>.*?</div>\s*#is', function ($m) use (&$protected) {
             $id = count($protected); $protected[$id] = $m[0]; return '<!--GALLERY_PROTECTED_' . $id . '-->';
         }, $html);
-        $html = preg_replace_callback('#<p\b([^>]*)>(.*?)</p>#is', function ($matches) {
-            $inner = $matches[2]; if (stripos($inner, '<img') !== false) return $inner; return $matches[0];
-        }, $html);
+        // 段落含图片或块级短代码产物（div）时去掉 <p> 包裹，避免非法嵌套破坏 DOM 结构
+        $html = self::unwrapParagraphs($html);
         $html = preg_replace_callback('#<a\b[^>]*>.*?</a>|<img\b[^>]*>#is', function ($matches) {
             $tag = $matches[0]; if (stripos($tag, '<img') !== 0) return $tag;
             if (preg_match('/\bclass=["\'][^"\']*no-fancybox/i', $tag)) return $tag;
@@ -758,12 +887,6 @@ class ContentFilter
     private static function addHeadingIds($html)
     {
         $protected = [];
-        /* 保护 B站卡片：卡片内的 h4 标题不应参与标题锚点 */
-        $html = preg_replace_callback('#<a class="bili-card"[^>]*>.*?</a>#is', function ($m) use (&$protected) {
-            $id = count($protected);
-            $protected[$id] = $m[0];
-            return '<!--XPRO_PROTECT_' . $id . '-->';
-        }, $html);
         /* 保护时间线卡片：事件标题 h4 不应参与标题锚点 */
         $html = preg_replace_callback('#<ol class="timeline">.*?</ol>#is', function ($m) use (&$protected) {
             $id = count($protected);
@@ -771,7 +894,12 @@ class ContentFilter
             return '<!--XPRO_PROTECT_' . $id . '-->';
         }, $html);
         $html = preg_replace_callback('/<h([1-6])([^>]*)>(.*?)<\/h\1>/is', function ($matches) {
-            $level = $matches[1]; $attrs = $matches[2]; $inner = $matches[3]; $text = strip_tags($inner);
+            $level = $matches[1]; $attrs = $matches[2]; $inner = $matches[3];
+            /* 卡片内部标题（B站卡片/时间线）不参与标题锚点 */
+            if (preg_match('/\b(?:bili-card-title|timeline-title)\b/', $attrs)) {
+                return "<h{$level}{$attrs}>{$inner}</h{$level}>";
+            }
+            $text = strip_tags($inner);
             $id = empty($text) ? 'heading-' . uniqid() : self::slugify($text);
             if (preg_match('/\bid\s*=\s*(["\'])/i', $attrs)) return "<h{$level}{$attrs}>{$inner}</h{$level}>";
             return "<h{$level} id=\"{$id}\"{$attrs}>{$inner}</h{$level}>";

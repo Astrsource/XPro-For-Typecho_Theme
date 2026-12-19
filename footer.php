@@ -31,7 +31,7 @@ $siteUrl   = rtrim((string) $options->siteUrl, '/');
 <!-- ==================== Snackbar 提示容器 ==================== -->
 <div class="snackbar-container" aria-live="polite" aria-atomic="true"></div>
 <!-- ==================== JavaScript 脚本 ==================== -->
-<script>window.XPRO_LIKE_URL = "<?php $this->options->siteUrl(); ?>?action=like";window.BILI_CARD_API = "<?php $this->options->themeUrl('libs/BiliBili.php'); ?>";window.GITHUB_CARD_API = "<?php $this->options->themeUrl('libs/Github.php'); ?>";window.__searchUrlTpl = '<?= rtrim((string)($this->options->index ?? ''), '/'); ?>' + '/search/{keyword}/';</script>
+<script>window.XPRO_LIKE_URL = "<?php $this->options->siteUrl(); ?>?action=like";window.XPRO_LOGOUT_URL = "<?php $this->options->siteUrl(); ?>?action=logoutUrl";window.BILI_CARD_API = "<?php $this->options->themeUrl('libs/BiliBili.php'); ?>";window.GITHUB_CARD_API = "<?php $this->options->themeUrl('libs/Github.php'); ?>";window.__searchUrlTpl = '<?= rtrim((string)($this->options->index ?? ''), '/'); ?>' + '/search/{keyword}/';</script>
 <script src="<?php $this->options->themeUrl('assets/js/Swup.umd.js'); ?>"></script>
 <script src="<?php $this->options->themeUrl('assets/js/scroll.umd.js'); ?>"></script>
 <script src="<?php $this->options->themeUrl('assets/js/head.umd.js'); ?>"></script>

@@ -39,14 +39,17 @@ if ($isPostPage) {
     /* 文章目录：解析已渲染正文中的 h1-h6 */
     if (!$this->hidden) {
         $contentHtml = (string) $this->content;
-        /* 排除短代码卡片内部的标题（B站卡片、时间线卡片） */
-        $contentHtml = preg_replace('#<a class="bili-card"[^>]*>.*?</a>#is', '', $contentHtml) ?? $contentHtml;
+        /* 排除时间线卡片（其标题由下方 class 判断兜底排除） */
         $contentHtml = preg_replace('#<ol class="timeline">.*?</ol>#is', '', $contentHtml) ?? $contentHtml;
         if (preg_match_all('/<h([1-6])([^>]*)>(.*?)<\/h\1>/is', $contentHtml, $headingMatches, PREG_SET_ORDER)) {
             foreach ($headingMatches as $heading) {
                 $level = (int) $heading[1];
                 $text  = trim(strip_tags($heading[3]));
                 if ($text === '') {
+                    continue;
+                }
+                /* 短代码卡片内部标题（B站卡片/时间线卡片）不参与目录 */
+                if (preg_match('/\b(?:bili-card-title|timeline-title)\b/', $heading[2])) {
                     continue;
                 }
                 if (preg_match('/\bid\s*=\s*["\']([^"\']+)["\']/i', $heading[2], $idMatch)) {

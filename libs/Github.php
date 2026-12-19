@@ -57,7 +57,7 @@ $sendCache = static function (array $data): void {
 
 $writeCache = function (string $key, array $data) use ($cacheDir, $cacheTime): void {
     if (!is_dir($cacheDir)) {
-        mkdir($cacheDir, 0755, true);
+        @mkdir($cacheDir, 0755, true);
     }
     $cacheFile = $cacheDir . md5($key) . '.json';
     $cacheMeta = $cacheDir . md5($key) . '.meta';

@@ -9,7 +9,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  *
  * @package XPro
  * @author Astrsource
- * @version 1.0
+ * @version v1.1.0
  * @link https://astrsource.com
  */
 

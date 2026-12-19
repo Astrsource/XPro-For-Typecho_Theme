@@ -1595,7 +1595,7 @@ const SnackbarManager = {
       info: 'M12 22C6.47715 22 2 17.5228 2 12 2 6.47715 6.47715 2 12 2 17.5228 2 22 6.47715 22 12 22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12 20 7.58172 16.4183 4 12 4 7.58172 4 4 7.58172 4 12 4 16.4183 7.58172 20 12 20ZM13 10.5V15H14V17H10V15H11V12.5H10V10.5H13ZM13.5 8C13.5 8.82843 12.8284 9.5 12 9.5 11.1716 9.5 10.5 8.82843 10.5 8 10.5 7.17157 11.1716 6.5 12 6.5 12.8284 6.5 13.5 7.17157 13.5 8Z',
       success: 'M10 15.172L19.192 5.979L20.607 7.393L10 18L3.393 11.393L4.807 9.979L10 15.172Z',
       warning: 'M12.866 3L21.392 18H4.359L12.866 3ZM12.866 5.5L6.428 16H19.179L12.866 5.5ZM11 10H13V14H11V10ZM11 15H13V17H11V15Z',
-      danger: 'M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20ZM11 15H13V17H11V15ZM11 7H13V13H11V7Z'
+      danger: 'M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12 20 7.58172 16.4183 4 12 4 7.58172 4 4 7.58172 4 12 4 16.4183 7.58172 20 12 20ZM11 15H13V17H11V15ZM11 7H13V13H11V7Z'
     };
     const iconId = iconMap[type] || iconMap.info;
     const snackbar = Utils.create('div', { className: `snackbar ${type}` });
@@ -1718,282 +1718,6 @@ const CodeBlockManager = {
 };
 
 // ============================================================
-// 22. 投票管理器
-// ============================================================
-const VoteManager = {
-  KEY_PREFIX: 'chirp_vote_',
-
-  init() {
-    const cards = Utils.$$('.vote-card[data-vote]');
-    if (cards.length === 0) return;
-    cards.forEach((card) => this._setup(card));
-  },
-
-  _setup(card) {
-    const voteId = card.dataset.vote;
-    const type = card.dataset.type || 'single';
-    const max = parseInt(card.dataset.max, 10) || (card.dataset.type === 'single' ? 1 : 0);
-    const options = Utils.$$('.vote-card-option[data-option]', card);
-    const totalEl = Utils.$('.vote-card-join-num strong', card);
-    const deadlineEl = Utils.$('.vote-card-deadline', card);
-    const footer = Utils.$('.vote-card-footer', card);
-    if (!voteId || options.length === 0) return;
-
-    const deadline = card.dataset.deadline;
-    const deadlineDate = deadline ? new Date(deadline) : null;
-    const isExpired = deadlineDate && !isNaN(deadlineDate.getTime()) && Date.now() > deadlineDate.getTime();
-
-    this._renderDeadline(deadlineEl, deadlineDate, isExpired);
-
-    const optionsContainer = Utils.$('.vote-card-options', card);
-    if (optionsContainer) {
-      this._createOptionsDesc(card, optionsContainer, max);
-    }
-
-    const stored = this._getStored(voteId);
-
-    if (type === 'multiple' && options.length > 5) {
-      if (optionsContainer) {
-        optionsContainer.classList.add('collapsed');
-        this._createExpandBtn(card, optionsContainer, !!stored || isExpired);
-      }
-    }
-
-    if (stored) {
-      card.classList.add('is-voted');
-      if (isExpired) card.classList.add('is-expired', 'ended');
-      card._voteData = stored;
-      this._lockResults(card, options, stored.selected || []);
-      this._renderResults(card, stored, options, totalEl);
-      return;
-    }
-
-    if (isExpired) {
-      card.classList.add('is-expired', 'ended');
-      const data = this._generateMockResults(options);
-      card._voteData = data;
-      this._lockResults(card, options, []);
-      this._renderResults(card, data, options, totalEl);
-      return;
-    }
-
-    const baseline = this._generateMockResults(options);
-    card._voteData = baseline;
-    this._renderResults(card, baseline, options, totalEl);
-
-    let submitBtn = null;
-    if (footer) {
-      submitBtn = this._createSubmitBtn(footer);
-    }
-
-    options.forEach((opt) => {
-      Utils.on(opt, 'click', () => {
-        if (card.classList.contains('is-voted') || card.classList.contains('is-expired')) return;
-        this._handleOptionClick(card, opt, type, max, options, submitBtn);
-      });
-      const indicator = opt.querySelector('.vote-card-indicator');
-      if (indicator) {
-        Utils.on(indicator, 'keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            indicator.click();
-          }
-        });
-      }
-    });
-
-    if (submitBtn) {
-      Utils.on(submitBtn, 'click', () => this._submit(card, voteId, options, totalEl, submitBtn));
-    }
-  },
-
-  _createSubmitBtn(footer) {
-    const btn = Utils.create('button', {
-      type: 'button',
-      className: 'vote-card-submit'
-    }, '投票');
-
-    footer.appendChild(btn);
-    return btn;
-  },
-
-  _createExpandBtn(card, optionsContainer, isLocked) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'vote-card-expand';
-    wrapper.innerHTML = `
-      <button class="vote-card-expand-btn" type="button" aria-expanded="false">
-        <span class="vote-card-expand-text">展开全部选项</span>
-        <svg class="vote-card-expand-arrow" aria-hidden="true" viewBox="0 0 24 24">
-          <path d="M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z"></path>
-        </svg>
-      </button>
-    `;
-    const btn = wrapper.querySelector('.vote-card-expand-btn');
-    const text = wrapper.querySelector('.vote-card-expand-text');
-    optionsContainer.parentNode.insertBefore(wrapper, optionsContainer.nextSibling);
-
-    Utils.on(btn, 'click', () => {
-      const isCollapsed = optionsContainer.classList.contains('collapsed');
-      if (isCollapsed) {
-        optionsContainer.classList.remove('collapsed');
-        btn.setAttribute('aria-expanded', 'true');
-        text.textContent = '收起';
-      } else {
-        optionsContainer.classList.add('collapsed');
-        btn.setAttribute('aria-expanded', 'false');
-        text.textContent = '展开全部选项';
-      }
-    });
-
-    return wrapper;
-  },
-
-  _createOptionsDesc(card, optionsContainer, max) {
-    if (Utils.$('.vote-card-options-desc', optionsContainer)) return;
-    const desc = document.createElement('div');
-    desc.className = 'vote-card-options-desc';
-    desc.innerHTML = '<span class="vote-card-options-label">投票选项</span><span class="vote-card-options-limit"></span>';
-    optionsContainer.prepend(desc);
-    const limitEl = desc.querySelector('.vote-card-options-limit');
-    if (limitEl) {
-      limitEl.textContent = max > 0 ? `最多选${max}项` : '可多选';
-    }
-  },
-
-  _renderDeadline(deadlineEl, deadlineDate, isExpired) {
-    if (!deadlineEl) return;
-    if (isExpired) {
-      deadlineEl.textContent = '投票已结束';
-    } else if (deadlineDate && !isNaN(deadlineDate.getTime())) {
-      deadlineEl.textContent = '截止日期 ' + this._formatDate(deadlineDate);
-    }
-  },
-
-  _handleOptionClick(card, opt, type, max, options, submitBtn) {
-    const isSelected = opt.classList.contains('is-selected');
-    const ind = opt.querySelector('.vote-card-indicator');
-    if (isSelected) {
-      opt.classList.remove('is-selected');
-      if (ind) ind.setAttribute('aria-checked', 'false');
-    } else {
-      const selectedCount = options.filter((o) => o.classList.contains('is-selected')).length;
-      if (max > 0 && selectedCount >= max) {
-        // For max=1, deselect others and select this one
-        if (max === 1) {
-          options.forEach((o) => {
-            o.classList.remove('is-selected');
-            const otherInd = o.querySelector('.vote-card-indicator');
-            if (otherInd) otherInd.setAttribute('aria-checked', 'false');
-          });
-        } else {
-          SnackbarManager.show(`最多选择 ${max} 项`, 'warning');
-          return;
-        }
-      }
-      opt.classList.add('is-selected');
-      if (ind) ind.setAttribute('aria-checked', 'true');
-    }
-    if (submitBtn) {
-      const hasSelection = options.some((o) => o.classList.contains('is-selected'));
-      submitBtn.classList.toggle('visible', hasSelection);
-    }
-  },
-
-  _submit(card, voteId, options, totalEl, submitBtn) {
-    if (card.classList.contains('is-voted') || card.classList.contains('is-expired')) {
-      SnackbarManager.show('投票失败', 'danger');
-      return;
-    }
-
-    const selectedKeys = options.filter((o) => o.classList.contains('is-selected')).map((o) => o.dataset.option).filter(Boolean);
-    if (selectedKeys.length === 0) return;
-
-    const current = card._voteData || this._generateMockResults(options);
-    selectedKeys.forEach((key) => {
-      current.results[key] = (current.results[key] || 0) + 1;
-      current.total += 1;
-    });
-
-    try {
-      this._store(voteId, { ...current, selected: selectedKeys });
-      card.classList.add('is-voted');
-      card._voteData = current;
-      this._lockResults(card, options, selectedKeys);
-      this._renderResults(card, current, options, totalEl);
-      SnackbarManager.show('投票成功', 'success');
-      if (submitBtn) submitBtn.classList.remove('visible');
-    } catch (e) {
-      SnackbarManager.show('投票失败', 'danger');
-    }
-  },
-
-  _lockResults(card, options, selectedKeys) {
-    options.forEach((opt) => {
-      opt.classList.remove('is-selected');
-      const ind = opt.querySelector('.vote-card-indicator');
-      if (ind) ind.setAttribute('aria-checked', 'false');
-      const key = opt.dataset.option;
-      const isUserChoice = selectedKeys.includes(key);
-      opt.classList.toggle('is-user-choice', isUserChoice);
-    });
-  },
-
-  _renderResults(card, data, options, totalEl) {
-    if (totalEl) totalEl.textContent = this._formatCount(data.total);
-    const results = data.results || {};
-    let maxCount = 0;
-    const counts = options.map((opt) => {
-      const count = results[opt.dataset.option] || 0;
-      if (count > maxCount) maxCount = count;
-      return { opt, count };
-    });
-    counts.forEach(({ opt, count }) => {
-      const percent = data.total > 0 ? ((count / data.total) * 100).toFixed(1) : '0.0';
-      const progressBg = opt.querySelector('.vote-card-progress');
-      const percentage = opt.querySelector('.vote-card-percent');
-      if (progressBg) progressBg.style.width = percent + '%';
-      if (percentage) percentage.textContent = percent + '%';
-      const isHighest = count > 0 && count === maxCount;
-      opt.classList.toggle('highest-vote', isHighest);
-    });
-  },
-
-  _generateMockResults(options) {
-    const results = {};
-    let total = 0;
-    options.forEach((opt) => {
-      const key = opt.dataset.option;
-      const n = Math.floor(Math.random() * 190) + 10;
-      results[key] = n;
-      total += n;
-    });
-    return { results, total };
-  },
-
-  _formatCount(n) {
-    if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
-    return String(n);
-  },
-
-  _formatDate(d) {
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  },
-
-  _getStored(voteId) {
-    try {
-      return JSON.parse(localStorage.getItem(this.KEY_PREFIX + voteId));
-    } catch {
-      return null;
-    }
-  },
-
-  _store(voteId, data) {
-    localStorage.setItem(this.KEY_PREFIX + voteId, JSON.stringify(data));
-  }
-};
-
-// ============================================================
 // 22. GitHub 卡片管理器
 // ============================================================
 const GitHubCardManager = {
@@ -2072,20 +1796,95 @@ const GitHubCardManager = {
 // ============================================================
 // 23. B站卡片管理器
 // ============================================================
+// ============================================================
+// 23. B站卡片管理器
+// ============================================================
 const BiliCardManager = {
   API_ENDPOINT: window.BILI_CARD_API || './libs/BiliBili.php',
 
+  // 负缓存：记录已确认失效的视频 ID，避免短期内重复请求 API
+  NEG_CACHE_KEY: 'xpro_bili_neg_cache',
+  NEG_CACHE_TTL: 10 * 60 * 1000,      // 10 分钟
+  NEG_CACHE_TTL_AUDIT: 2 * 60 * 1000, // 2 分钟（审核中可能很快恢复，TTL 更短）
+
   init() {
     const cards = Utils.$$('[data-bvid], [data-aid]');
+    if (cards.length === 0) return;
+
+    const negCache = this._getNegCache();
+    let negCacheDirty = false;
+
     cards.forEach(card => {
       // 后端已通过缓存生成完整 HTML，跳过前端请求
       if (card.dataset.cached === 'true') return;
+
       const bvid = card.dataset.bvid;
       const aid = card.dataset.aid;
+      if (!bvid && !aid) return;
+
+      const key = bvid ? 'bv:' + bvid : 'av:' + aid;
+
+      // 命中负缓存：直接渲染错误卡片，不发请求
+      const hit = negCache[key];
+      if (hit) {
+        if (hit.expires > Date.now()) {
+          this._renderError(card, { bvid, aid }, hit.message || '视频不存在或已失效');
+          return;
+        }
+        // 过期条目顺手清理
+        delete negCache[key];
+        negCacheDirty = true;
+      }
+
       if (bvid) this._fetch(card, { bvid });
-      else if (aid) this._fetch(card, { aid });
+      else this._fetch(card, { aid });
     });
+
+    if (negCacheDirty) this._setNegCache(negCache);
   },
+
+  /* ---------------- 负缓存读写 ---------------- */
+
+  _getNegCache() {
+    try {
+      const raw = localStorage.getItem(this.NEG_CACHE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  },
+
+  _setNegCache(cache) {
+    try {
+      localStorage.setItem(this.NEG_CACHE_KEY, JSON.stringify(cache));
+    } catch (e) {
+      /* 忽略 quota 超限等错误 */
+    }
+  },
+
+  _markNegCache(params, message, ttl) {
+    const key = params.bvid ? 'bv:' + params.bvid : (params.aid ? 'av:' + params.aid : '');
+    if (!key) return;
+    const cache = this._getNegCache();
+    cache[key] = {
+      message: message || '视频不存在或已失效',
+      expires: Date.now() + (ttl || this.NEG_CACHE_TTL)
+    };
+    this._setNegCache(cache);
+  },
+
+  _clearNegCache(params) {
+    const key = params.bvid ? 'bv:' + params.bvid : (params.aid ? 'av:' + params.aid : '');
+    if (!key) return;
+    const cache = this._getNegCache();
+    if (cache[key]) {
+      delete cache[key];
+      this._setNegCache(cache);
+    }
+  },
+
+  /* ---------------- 数据请求 ---------------- */
 
   async _fetch(card, params) {
     card.classList.add('is-loading');
@@ -2094,23 +1893,58 @@ const BiliCardManager = {
       const url = new URL(base, window.location.origin);
       if (params.bvid) url.searchParams.set('bv', params.bvid);
       else if (params.aid) url.searchParams.set('av', params.aid);
+
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
       const json = await res.json();
-      if (json.code !== 0) throw new Error(json.message || 'API error');
-      this._render(card, json.data);
+
+      // 成功：渲染数据，并清除可能残留的负缓存
+      if (json.code === 0) {
+        this._render(card, json.data);
+        this._clearNegCache(params);
+        return;
+      }
+
+      // 视频本身已失效/不可见/审核中：属于"确定性失败"，写负缓存
+      if (json.code === -404 || json.code === 62002 || json.code === 62004) {
+        let msg, ttl;
+        switch (json.code) {
+          case -404:
+            msg = '视频不存在或已被删除';
+            ttl = this.NEG_CACHE_TTL;
+            break;
+          case 62002:
+            msg = '视频不可见（可能已设为私密或仅粉丝可见）';
+            ttl = this.NEG_CACHE_TTL;
+            break;
+          case 62004:
+            msg = '视频正在审核中';
+            ttl = this.NEG_CACHE_TTL_AUDIT; // 审核结束后可能恢复，TTL 更短
+            break;
+        }
+        this._renderError(card, params, msg);
+        this._markNegCache(params, msg, ttl);
+        return;
+      }
+
+      // 其他业务错误（风控 -412、-352 等）：不写负缓存，下次还能重试
+      throw new Error(json.message || `API error: ${json.code}`);
     } catch (err) {
       console.warn('[BiliCardManager] fetch failed:', err.message);
-      this._renderError(card, params);
+      this._renderError(card, params, '暂时无法获取视频信息');
     } finally {
       card.classList.remove('is-loading');
     }
   },
 
-  _renderError(card, params) {
+  /* ---------------- 渲染 ---------------- */
+
+  _renderError(card, params, message) {
     const id = params.bvid ? params.bvid : 'av' + params.aid;
+    const tip = message || '视频不存在或已失效';
     card.outerHTML = '<div class="bili-card" style="border-color:var(--danger);">'
-      + '<p class="bili-card-desc">哔哩哔哩错误：啊叻？视频不见了？（' + id + '）</p>'
+      + '<p class="bili-card-desc">哔哩哔哩错误：' + tip + '（' + id + '）</p>'
       + '</div>';
   },
 
@@ -2148,6 +1982,8 @@ const BiliCardManager = {
       statNums[3].textContent = this._formatCount(coin);
     }
   },
+
+  /* ---------------- 格式化工具 ---------------- */
 
   _formatDuration(seconds) {
     const m = Math.floor(seconds / 60);
@@ -2202,7 +2038,23 @@ const MusicPlayerManager = {
     const curEl    = Utils.$('.music-card-current', card);
     const durEl    = Utils.$('.music-card-duration', card);
     const src      = card.dataset.audio;
-    if (!audio || !button || !track || !fill || !src) return;
+    if (!audio || !button || !track || !fill) return;
+
+    // 无音源：降级为不可播放状态，避免按钮点击无反应
+    if (!src) {
+      this._setState(card, 'is-error');
+      button.disabled = true;
+      button.setAttribute('aria-label', '暂无音源');
+      if (durEl) durEl.textContent = '--:--';
+      if (curEl) curEl.textContent = '--:--';
+      card._musicPlayer = {
+        audio, button, track, fill, curEl, durEl,
+        triedPlay: false, playErrorHandled: true, refreshCount: 99
+      };
+      this._registry.add(card);
+      return;
+    }
+
     audio.src = src;
     audio.preload = audio.preload || 'metadata';
     if (durEl) durEl.textContent = '-:--';
@@ -2233,7 +2085,17 @@ const MusicPlayerManager = {
       const ref = card._musicPlayer;
       if (ref?.triedPlay && !ref.playErrorHandled) {
         ref.playErrorHandled = true;
-        SnackbarManager.show('链接失效', 'warning');
+        // 平台歌曲链接过期 / 本地文件缺失：自动重新获取并继续播放（最多重试 2 次）
+        if (card.dataset.source && card.dataset.id && (ref.refreshCount || 0) < 2) {
+          const isLocal = this._isLocalAudio(audio.src);
+          SnackbarManager.show(
+            isLocal ? '本地音频不可用，正在重新获取…' : '链接失效，正在刷新…',
+            'info'
+          );
+          this._refreshSource(card);
+        } else {
+          SnackbarManager.show('链接失效', 'warning');
+        }
       }
     });
     Utils.on(audio, 'loadedmetadata', () => {
@@ -2301,7 +2163,7 @@ const MusicPlayerManager = {
       if (e.key === 'End')        { e.preventDefault(); audio.currentTime = audio.duration; }
     });
     this._registry.add(card);
-    card._musicPlayer = { audio, button, track, fill, curEl, durEl, triedPlay: false, playErrorHandled: false };
+    card._musicPlayer = { audio, button, track, fill, curEl, durEl, triedPlay: false, playErrorHandled: false, refreshCount: 0 };
   },
 
   _safeRatio(cur, dur) {
@@ -2351,7 +2213,17 @@ const MusicPlayerManager = {
         this._handleError(card);
         if (!ref.playErrorHandled) {
           ref.playErrorHandled = true;
-          SnackbarManager.show('歌曲加载失败', 'danger');
+          // 平台歌曲链接失效 / 本地文件缺失：自动重新获取并继续播放（最多重试 2 次）
+          if (card.dataset.source && card.dataset.id && (ref.refreshCount || 0) < 2) {
+            const isLocal = this._isLocalAudio(ref.audio.src);
+            SnackbarManager.show(
+              isLocal ? '本地音频不可用，正在重新获取…' : '链接失效，正在刷新…',
+              'info'
+            );
+            this._refreshSource(card);
+          } else {
+            SnackbarManager.show('歌曲加载失败', 'danger');
+          }
         }
       });
     }
@@ -2371,6 +2243,20 @@ const MusicPlayerManager = {
     return titleEl ? titleEl.textContent.trim() : '歌曲';
   },
 
+  /**
+   * 判断当前音源是否为本地缓存文件
+   * 后端本地下载统一落在 /libs/cache/music/ 下，按路径片段识别
+   */
+  _isLocalAudio(src) {
+    if (!src) return false;
+    try {
+      const url = new URL(src, window.location.href);
+      return /\/cache\/music\//.test(url.pathname);
+    } catch (e) {
+      return false;
+    }
+  },
+
   _setState(card, cls)    { card.classList.add(cls); },
   _clearState(card, cls)  { card.classList.remove(cls); },
 
@@ -2378,6 +2264,66 @@ const MusicPlayerManager = {
     this._setState(card, 'is-error');
     this._clearState(card, 'is-playing');
     this._clearState(card, 'is-loading');
+  },
+
+  /**
+   * 平台歌曲链接过期 / 本地文件缺失时重新获取并继续播放
+   * 记住当前播放位置，新链接加载后跳回并自动播放
+   *
+   * 后端 refreshMusicUrl 默认 sync=true：同步下载完成后再返回，
+   * 前端拿到的一定是本地 URL 或有效的远程 URL，避免循环失败。
+   */
+  _refreshSource(card) {
+    const ref = card._musicPlayer;
+    const source = card.dataset.source;
+    const id = card.dataset.id;
+    if (!ref || !source || !id) return;
+    ref.refreshCount = (ref.refreshCount || 0) + 1;
+    const resumeTime = (isFinite(ref.audio.currentTime) && ref.audio.currentTime > 0)
+      ? ref.audio.currentTime : 0;
+    const oldSrc = ref.audio.src;
+
+    fetch('/?action=refreshMusic&source=' + encodeURIComponent(source) + '&id=' + encodeURIComponent(id), { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.code !== 0 || !json.data || !json.data.url) {
+          SnackbarManager.show('链接刷新失败', 'warning');
+          return;
+        }
+        const data = json.data;
+        const newSrc = new URL(data.url, window.location.href).href;
+
+        const resume = () => {
+          ref.audio.removeEventListener('loadedmetadata', resume);
+          if (resumeTime > 0 && isFinite(ref.audio.duration) && ref.audio.duration > 0) {
+            ref.audio.currentTime = Math.min(resumeTime, Math.max(0, ref.audio.duration - 1));
+          }
+          ref.audio.play().catch(() => {
+            if (!ref.playErrorHandled && (ref.refreshCount || 0) < 2) {
+              ref.playErrorHandled = true;
+              SnackbarManager.show('链接失效，正在刷新…', 'info');
+              this._refreshSource(card);
+            }
+          });
+        };
+        ref.audio.addEventListener('loadedmetadata', resume);
+
+        if (newSrc === oldSrc) {
+          // 相同 URL（例如本地文件被重新下载但文件名未变），强制重载
+          ref.audio.load();
+        } else {
+          ref.audio.src = data.url;
+          ref.audio.load();
+        }
+
+        if (data.pic) {
+          const img = Utils.$('.music-card-cover img', card);
+          if (img) img.src = data.pic;
+        }
+      })
+      .catch(() => {
+        SnackbarManager.show('链接刷新失败', 'warning');
+      });
   },
 
   _updateAria(card, isPlaying) {
@@ -2709,6 +2655,36 @@ const ArticleCardManager = {
 };
 
 // ============================================================
+// 卡片跳转：B站/GitHub 卡片（div 结构，无原生链接语义）
+// ============================================================
+const CardLinkManager = {
+  _eventsBound: false,
+  init() {
+    if (this._eventsBound) return;
+    this._eventsBound = true;
+    Utils.on(document, 'click', (e) => {
+      if (!e.target || !e.target.closest) return;
+      const card = e.target.closest('.bili-card[data-href], .github-card[data-href]');
+      if (!card) return;
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const href = card.getAttribute('data-href');
+      if (!href || href === '#') return;
+      e.preventDefault();
+      window.open(href, '_blank', 'noopener');
+    });
+    Utils.on(document, 'keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const card = e.target.closest('.bili-card[data-href], .github-card[data-href]');
+      if (!card) return;
+      const href = card.getAttribute('data-href');
+      if (!href || href === '#') return;
+      e.preventDefault();
+      window.open(href, '_blank', 'noopener');
+    });
+  }
+};
+
+// ============================================================
 // 模块分组（适配 Swup PJAX）
 // ============================================================
 const AppModules = {
@@ -2723,7 +2699,8 @@ const AppModules = {
     AccordionManager,
     SnackbarManager,
     DownloadManager,
-    ArticleCardManager
+    ArticleCardManager,
+    CardLinkManager
   ],
   // 内容区模块：每次 Swup 局部刷新后必须重新初始化
   content: [
@@ -2735,7 +2712,6 @@ const AppModules = {
     CollapseManager,
     TabsManager,
     GitHubCardManager,
-    VoteManager,
     FancyboxManager,
     BiliCardManager,
     ProfileModalManager,
@@ -2982,6 +2958,10 @@ function initSwup() {
           }
 
           return finishProgressToFull().then(function () {
+            // 密码验证成功后清除 Swup 缓存，避免返回再进入时命中加密状态的旧页面缓存
+            if (window.xproSwup && window.xproSwup.cache && window.xproSwup.cache.clear) {
+              window.xproSwup.cache.clear();
+            }
             var currentMain = Utils.$('#main-content');
             if (currentMain) {
               currentMain.innerHTML = newMain.innerHTML;
@@ -3017,6 +2997,35 @@ function initSwup() {
       window.Fancybox.getInstances().forEach(inst => inst.destroy());
     }
   });
+
+  // 刷新侧边栏登出链接的令牌：侧边栏不随 PJAX 重渲染，旧令牌绑定的是旧页面 URL，
+  // Typecho 校验 Referer 时首次点击会失效，这里按当前页面 URL 重新获取
+  const logoutUrlCache = {};
+  function refreshLogoutLinks() {
+    if (Utils.$$('[data-xpro-logout]').length === 0) return;
+    const pageUrl = window.location.origin + window.location.pathname + window.location.search;
+    const apply = (url) => {
+      const currentUrl = window.location.origin + window.location.pathname + window.location.search;
+      if (currentUrl !== pageUrl) return;
+      Utils.$$('[data-xpro-logout]').forEach((link) => {
+        link.href = url;
+      });
+    };
+    if (logoutUrlCache[pageUrl]) {
+      apply(logoutUrlCache[pageUrl]);
+      return;
+    }
+    const api = window.XPRO_LOGOUT_URL || '/?action=logoutUrl';
+    const sep = api.indexOf('?') === -1 ? '?' : '&';
+    fetch(api + sep + 'url=' + encodeURIComponent(pageUrl), { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!json || !json.url) return;
+        logoutUrlCache[pageUrl] = json.url;
+        apply(json.url);
+      })
+      .catch(() => {});
+  }
 
   // 更新侧边栏菜单高亮（PJAX 后 sidebar 未重新渲染）
   function updateSidebarActiveState() {
@@ -3113,6 +3122,7 @@ function initSwup() {
   swup.hooks.on('page:view', () => {
     AppModules.runGroup(AppModules.content);
     updateSidebarActiveState();
+    refreshLogoutLinks();
     handleCommentHash();
     // 如有代码高亮可在此追加 Prism.highlightAll()
   });

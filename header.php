@@ -81,7 +81,7 @@ $seo        = new SeoHelper($this);
 
     <!-- ==================== 静态资源 ==================== -->
     <link href="<?php $this->options->themeUrl('assets/css/fancybox.css'); ?>" rel="stylesheet">
-    <link href="<?php $this->options->themeUrl('assets/css/style.css'); ?>" rel="stylesheet">
+    <link href="<?php $this->options->themeUrl('assets/css/style.css'); ?>?v=<?php echo filemtime(__DIR__ . '/assets/css/style.css'); ?>" rel="stylesheet">
 
     <!-- ==================== head 函数 ==================== -->
     <?php $this->head(); ?>

@@ -28,15 +28,26 @@ class Backup
 
         $db = Typecho_Db::get();
         $backupName = 'theme:' . $name . 'bf';
+        $backupTimeName = $backupName . '_time';
         $hasBackup = (bool) $db->fetchRow(
             $db->select()->from('table.options')->where('name = ?', $backupName)
         );
+
+        $backupTime = 0;
+        if ($hasBackup) {
+            $timeRow = $db->fetchRow(
+                $db->select('value')->from('table.options')->where('name = ?', $backupTimeName)
+            );
+            if (!empty($timeRow['value'])) {
+                $backupTime = (int) $timeRow['value'];
+            }
+        }
 
         $options = Helper::options();
         $actionUrl = Typecho_Common::url('options-theme.php', $options->adminUrl);
 
         ?>
-        <div class="backup-panel" style="margin-bottom:24px;padding:20px;border:1px solid #e8e8e8;border-radius:8px;background:#fafafa;">
+        <div class="backup-panel">
             <h3 style="margin:0 0 16px;font-size:16px;color:#262626;font-weight:600;">主题数据备份</h3>
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
                 <button type="button" class="backup-btn primary" onclick="backupAction('backup')">📦 备份当前设置</button>
@@ -44,10 +55,25 @@ class Backup
                 <button type="button" class="backup-btn danger" onclick="backupAction('delete')" <?php if (!$hasBackup) { echo 'disabled'; } ?>>🗑️ 删除备份</button>
             </div>
             <p style="margin:12px 0 0;font-size:12px;color:<?php echo $hasBackup ? '#52c41a' : '#999'; ?>;">
-                <?php echo $hasBackup ? '✓ 已检测到备份数据，可进行还原或删除操作。' : '暂无备份数据，请先执行备份。'; ?>
+                <?php
+                if ($hasBackup) {
+                    echo '✓ 已检测到备份数据';
+                    if ($backupTime > 0) {
+                        echo '（最近备份：' . date('Y-m-d H:i:s', $backupTime) . '）';
+                    }
+                    echo '，可进行还原或删除操作。';
+                } else {
+                    echo '暂无备份数据，请先执行备份。';
+                }
+                ?>
             </p>
         </div>
         <style>
+            .backup-panel { background: transparent !important; border: none !important; border-radius: 0 !important; padding: 0 !important; margin-bottom: 0 !important; }
+            .backup-panel h3 { font-size: 15px !important; color: #1f2937 !important; margin: 0 0 12px !important; font-weight: 700 !important; }
+            .backup-panel p { color: #6b7280 !important; font-size: 12.5px !important; }
+            .backup-btn:not(.primary):not(.danger):hover { border-color: #1890ff !important; color: #1890ff !important; background: #f4f8ff !important; }
+            .backup-btn.danger:hover { background: #fff2f0 !important; }
             .backup-btn { padding:6px 16px;border:1px solid #d9d9d9;background:#fff;border-radius:4px;cursor:pointer;font-size:13px;color:#595959;transition:all .2s;line-height:1.5; }
             .backup-btn:hover:not(:disabled) { border-color:#1890ff;color:#1890ff; }
             .backup-btn.primary { background:#1890ff;border-color:#1890ff;color:#fff; }
@@ -121,6 +147,7 @@ class Backup
 
         $db = Typecho_Db::get();
         $backupName = 'theme:' . $name . 'bf';
+        $backupTimeName = $backupName . '_time';
         $themeName = 'theme:' . $name;
 
         try {
@@ -141,7 +168,6 @@ class Backup
                                 ->rows(['value' => $value])
                                 ->where('name = ?', $backupName)
                         );
-                        self::notify('备份数据已更新');
                     } else {
                         $db->query(
                             $db->insert('table.options')
@@ -151,8 +177,9 @@ class Backup
                                     'value' => $value
                                 ])
                         );
-                        self::notify('数据备份成功');
                     }
+                    self::saveBackupTime($db, $backupTimeName);
+                    self::notify($exists ? '备份数据已更新' : '数据备份成功');
                     break;
 
                 case 'restore':
@@ -179,6 +206,9 @@ class Backup
                         $db->query(
                             $db->delete('table.options')->where('name = ?', $backupName)
                         );
+                        $db->query(
+                            $db->delete('table.options')->where('name = ?', $backupTimeName)
+                        );
                         self::notify('备份数据已删除');
                     } else {
                         self::notify('数据库中没有当前主题的备份数据', 'error');
@@ -187,6 +217,36 @@ class Backup
             }
         } catch (Exception $e) {
             self::notify('操作失败: ' . $e->getMessage(), 'error');
+        }
+    }
+
+    /**
+     * 记录最近一次备份时间（写入 options 表）
+     *
+     * @param Typecho_Db $db       数据库对象
+     * @param string     $timeName 备份时间选项名
+     * @return void
+     */
+    private static function saveBackupTime(Typecho_Db $db, string $timeName): void
+    {
+        $exists = $db->fetchRow(
+            $db->select()->from('table.options')->where('name = ?', $timeName)
+        );
+        if ($exists) {
+            $db->query(
+                $db->update('table.options')
+                    ->rows(['value' => (string) time()])
+                    ->where('name = ?', $timeName)
+            );
+        } else {
+            $db->query(
+                $db->insert('table.options')
+                    ->rows([
+                        'name' => $timeName,
+                        'user' => '0',
+                        'value' => (string) time()
+                    ])
+            );
         }
     }
 

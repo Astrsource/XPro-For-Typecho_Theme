@@ -28,6 +28,52 @@ class MusicConfig
     public const CACHE_DIR = __DIR__ . '/cache/';
     /** @var int 缓存有效期（秒） */
     public const CACHE_TTL = 600;
+    /** @var int 过期缓存清理间隔（秒） */
+    public const CACHE_CLEAN_INTERVAL = 3600;
+    /** @var string 异步下载队列目录 */
+    public const QUEUE_DIR = __DIR__ . '/cache/queue/';
+    /** @var int 每次请求结束后最多处理的队列任务数 */
+    public const ASYNC_BATCH_SIZE = 3;
+
+    public static function downloadLocal(): bool
+    {
+        if (defined('MUSIC_DOWNLOAD_LOCAL')) {
+            return MUSIC_DOWNLOAD_LOCAL === true;
+        }
+        try {
+            $options = \Helper::options();
+            return isset($options->musicDownloadLocal)
+                && (string) $options->musicDownloadLocal === '1';
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    public static function downloadDir(): string
+    {
+        if (defined('MUSIC_DOWNLOAD_DIR')) {
+            return rtrim(MUSIC_DOWNLOAD_DIR, '/\\') . '/';
+        }
+        // 音频放在 libs/cache/music/，与 downloadUrl() 输出的 URL 前缀保持一致
+        return self::CACHE_DIR . 'music/';
+    }
+
+    public static function downloadUrl(): string
+    {
+        if (defined('MUSIC_DOWNLOAD_URL')) {
+            return rtrim(MUSIC_DOWNLOAD_URL, '/') . '/';
+        }
+        try {
+            $themeUrl = (string) \Helper::options()->themeUrl;
+            if ($themeUrl !== '') {
+                return rtrim($themeUrl, '/') . '/libs/cache/music/';
+            }
+        } catch (\Throwable $e) {
+            // 忽略
+        }
+        $themeDir = defined('__TYPECHO_THEME_DIR__') ? __TYPECHO_THEME_DIR__ : '/usr/themes';
+        return rtrim($themeDir, '/') . '/' . basename(dirname(__DIR__)) . '/libs/cache/music/';
+    }
 }
 
 /**
@@ -38,13 +84,14 @@ class MusicConfig
 class FileCache
 {
     /**
-     * 构造函数，确保缓存目录存在
+     * 构造函数：确保目录存在，并按间隔节流清理过期缓存
      */
     public function __construct()
     {
         if (!is_dir(MusicConfig::CACHE_DIR)) {
             mkdir(MusicConfig::CACHE_DIR, 0755, true);
         }
+        $this->maybeCleanup();
     }
 
     /**
@@ -58,7 +105,7 @@ class FileCache
         $file = MusicConfig::CACHE_DIR . md5($key) . '.json';
         if (file_exists($file)) {
             if (time() - filemtime($file) > MusicConfig::CACHE_TTL) {
-                unlink($file);
+                @unlink($file);
                 return null;
             }
             $data = json_decode(file_get_contents($file), true);
@@ -69,10 +116,6 @@ class FileCache
 
     /**
      * 写入缓存数据
-     *
-     * @param string $key   缓存键
-     * @param array  $data  缓存数据
-     * @return void
      */
     public function set(string $key, array $data): void
     {
@@ -82,16 +125,248 @@ class FileCache
 
     /**
      * 删除缓存
-     *
-     * @param string $key 缓存键
-     * @return void
      */
     public function delete(string $key): void
     {
         $file = MusicConfig::CACHE_DIR . md5($key) . '.json';
         if (file_exists($file)) {
-            unlink($file);
+            @unlink($file);
         }
+    }
+
+    /**
+     * 清理所有过期的 JSON 缓存文件
+     *
+     * 只匹配 CACHE_DIR 下的 *.json，不会触碰 cache/music/ 下的音频文件
+     *
+     * @return int 被删除的文件数
+     */
+    public function cleanupExpired(): int
+    {
+        $files = glob(MusicConfig::CACHE_DIR . '*.json');
+        if (!is_array($files) || empty($files)) {
+            return 0;
+        }
+        $now = time();
+        $count = 0;
+        foreach ($files as $file) {
+            if ($now - filemtime($file) > MusicConfig::CACHE_TTL) {
+                if (@unlink($file)) {
+                    $count++;
+                }
+            }
+        }
+        return $count;
+    }
+
+    /**
+     * 清空全部 JSON 缓存（不含音乐文件）
+     *
+     * @return int 被删除的文件数
+     */
+    public function clearAll(): int
+    {
+        $files = glob(MusicConfig::CACHE_DIR . '*.json');
+        if (!is_array($files)) {
+            return 0;
+        }
+        $count = 0;
+        foreach ($files as $file) {
+            if (@unlink($file)) {
+                $count++;
+            }
+        }
+        return $count;
+    }
+
+    /**
+     * 按间隔节流触发清理
+     */
+    private function maybeCleanup(): void
+    {
+        $stamp = MusicConfig::CACHE_DIR . '.last_cleanup';
+        $last  = file_exists($stamp) ? (int) @file_get_contents($stamp) : 0;
+        if (time() - $last < MusicConfig::CACHE_CLEAN_INTERVAL) {
+            return;
+        }
+        $this->cleanupExpired();
+        @file_put_contents($stamp, (string) time(), LOCK_EX);
+    }
+}
+
+/**
+ * 音乐异步下载队列
+ *
+ * 页面渲染时只入队，请求结束后由 shutdown 钩子处理。
+ * 下载成功后把对应 JSON 缓存的 url 改写为本地地址，
+ * 下次解析自然命中本地文件，不再入队。
+ *
+ * @package XPro
+ */
+class MusicDownloadQueue
+{
+    /** @var int 任务过期时间（秒） */
+    private const TASK_TTL = 3600;
+    /** @var int 单个任务最多下载尝试次数 */
+    private const MAX_ATTEMPTS = 3;
+
+    private FileCache $cache;
+    private HttpClient $http;
+
+    public function __construct(FileCache $cache, HttpClient $http)
+    {
+        $this->cache = $cache;
+        $this->http  = $http;
+        if (!is_dir(MusicConfig::QUEUE_DIR)) {
+            @mkdir(MusicConfig::QUEUE_DIR, 0755, true);
+        }
+    }
+
+    public function push(string $url, string $source, string $rawId, string $cacheKey): void
+    {
+        if ($url === '' || $cacheKey === '') return;
+
+        $task = [
+            'url'       => $url,
+            'source'    => strtolower($source),
+            'raw_id'    => $rawId,
+            'cache_key' => $cacheKey,
+            'created'   => time(),
+        ];
+        $file = MusicConfig::QUEUE_DIR . md5($cacheKey) . '.json';
+        // 重复入队时保留已累计的重试次数，避免失败任务被无限重置
+        $prev = @file_get_contents($file);
+        if ($prev) {
+            $old = json_decode($prev, true);
+            if (is_array($old) && !empty($old['attempts'])) {
+                $task['attempts'] = (int) $old['attempts'];
+            }
+        }
+        @file_put_contents($file, json_encode($task, JSON_UNESCAPED_UNICODE), LOCK_EX);
+    }
+
+    public function process(int $limit = 3): int
+    {
+        $tasks = $this->listTasks();
+        if (empty($tasks)) return 0;
+
+        $processed = 0;
+        foreach ($tasks as $taskFile) {
+            if ($processed >= $limit) break;
+
+            $lockFile = $taskFile . '.lock';
+            $lock = @fopen($lockFile, 'c');
+            if (!$lock) continue;
+
+            if (!flock($lock, LOCK_EX | LOCK_NB)) {
+                fclose($lock);
+                continue;
+            }
+
+            try {
+                if ($this->executeTask($taskFile)) {
+                    $processed++;
+                }
+            } catch (\Throwable $e) {
+                // 静默失败，避免阻塞 shutdown
+            } finally {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+                @unlink($lockFile);
+            }
+        }
+        return $processed;
+    }
+
+    private function listTasks(): array
+    {
+        $files = glob(MusicConfig::QUEUE_DIR . '*.json');
+        if (!is_array($files) || empty($files)) return [];
+
+        $now = time();
+        $tasks = [];
+        foreach ($files as $file) {
+            if ($now - filemtime($file) > self::TASK_TTL) {
+                @unlink($file);
+                continue;
+            }
+            $tasks[] = $file;
+        }
+        usort($tasks, fn($a, $b) => filemtime($a) <=> filemtime($b));
+        return $tasks;
+    }
+
+    private function executeTask(string $taskFile): bool
+    {
+        $json = @file_get_contents($taskFile);
+        $task = $json ? json_decode($json, true) : null;
+        if (!is_array($task) || empty($task['url'])) {
+            @unlink($taskFile);
+            return false;
+        }
+
+        $url      = (string) $task['url'];
+        $source   = strtolower((string) ($task['source'] ?? 'unknown'));
+        $rawId    = (string) ($task['raw_id'] ?? '');
+        $cacheKey = (string) ($task['cache_key'] ?? '');
+        $attempts = (int) ($task['attempts'] ?? 0);
+
+        $dir = MusicConfig::downloadDir();
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            @unlink($taskFile);
+            return false;
+        }
+
+        // 与 MusicHelper::downloadIfNeeded 使用同一套命名（source + raw_id）
+        $fileName = MusicHelper::findLocalFile($source, $rawId);
+        if ($fileName === null) {
+            $fileName = MusicHelper::buildFileName($source, $rawId, $url);
+        }
+        $dest = $dir . $fileName;
+
+        if (!is_file($dest) || filesize($dest) <= 0) {
+            // 下载仍用原始 URL（http 可能才能下载），并带上平台 Referer
+            if (!$this->http->download($url, $dest, MusicHelper::refererHeaders($source))) {
+                $this->retryLater($taskFile, $task, $attempts);
+                return false;
+            }
+        }
+
+        if ($cacheKey !== '') {
+            $this->updateCacheUrl($cacheKey, MusicConfig::downloadUrl() . $fileName);
+        }
+
+        @unlink($taskFile);
+        return true;
+    }
+
+    /**
+     * 下载失败：保留任务等待下次请求重试，超过上限才丢弃
+     */
+    private function retryLater(string $taskFile, array $task, int $attempts): void
+    {
+        $attempts++;
+        if ($attempts >= self::MAX_ATTEMPTS) {
+            @unlink($taskFile);
+            return;
+        }
+        $task['attempts'] = $attempts;
+        // 刷新 mtime，避免任务被 TASK_TTL 立刻清理
+        @file_put_contents($taskFile, json_encode($task, JSON_UNESCAPED_UNICODE), LOCK_EX);
+    }
+
+    private function updateCacheUrl(string $cacheKey, string $localUrl): void
+    {
+        $file = MusicConfig::CACHE_DIR . md5($cacheKey) . '.json';
+        if (!is_file($file)) return;
+        if (time() - filemtime($file) > MusicConfig::CACHE_TTL) {
+            @unlink($file);
+            return;
+        }
+        $data = json_decode(@file_get_contents($file), true);
+        if (!is_array($data)) return;
+        $data['url'] = $localUrl;
+        @file_put_contents($file, json_encode($data, JSON_UNESCAPED_UNICODE), LOCK_EX);
     }
 }
 
@@ -360,6 +635,44 @@ class HttpClient
 
         return $results;
     }
+    
+    /**
+     * 下载远程文件到本地（流式写入，避免大文件占内存）
+     *
+     * @param string $url     远程地址
+     * @param string $dest    本地绝对路径
+     * @param array  $headers 额外请求头
+     * @return bool 成功返回 true
+     */
+    public function download(string $url, string $dest, array $headers = []): bool
+    {
+        $fp = @fopen($dest, 'wb');
+        if (!$fp) {
+            return false;
+        }
+        $ch = curl_init($url);
+        $cfg = [
+            CURLOPT_FILE           => $fp,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_TIMEOUT        => 120,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_FAILONERROR    => true,
+            CURLOPT_USERAGENT      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        ];
+        if (!empty($headers)) {
+            $cfg[CURLOPT_HTTPHEADER] = $headers;
+        }
+        curl_setopt_array($ch, $cfg);
+        $ok   = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        fclose($fp);
+
+        if ($ok === false || ($code !== 200 && $code !== 206)) {
+            @unlink($dest);
+            return false;
+        }
+        return true;
+    }
 }
 
 /**
@@ -369,25 +682,303 @@ class HttpClient
  */
 class MusicHelper
 {
-    /**
-     * 精简歌曲数据，仅保留必要字段
-     *
-     * @param array $data 原始歌曲数据
-     * @return array 精简后的数据
-     */
     public static function slim(array $data): array
     {
         $keep = ['name', 'artist', 'pic', 'url', 'source', 'raw_id'];
         $slim = array_intersect_key($data, array_flip($keep));
 
-        /* 图片与音源地址统一输出为 https（CDN 兼容 http 时浏览器也会自动升级） */
         foreach (['pic', 'url'] as $field) {
             if (!empty($slim[$field]) && is_string($slim[$field])) {
                 $slim[$field] = preg_replace('#^http://#i', 'https://', $slim[$field]);
             }
         }
-
         return $slim;
+    }
+
+    /**
+     * URL 规范化（http → https），与 slim() 保持一致
+     * 文件名计算必须用它，否则 md5(原始URL) 与 md5(slim后URL) 不同，
+     * resolveLocalCache 会找不到已下载的本地文件
+     */
+    public static function normalizeUrl(string $url): string
+    {
+        return preg_replace('#^http://#i', 'https://', $url);
+    }
+
+    /**
+     * 判断 URL 是否为本地音乐文件地址
+     */
+    public static function isLocalUrl(string $url): bool
+    {
+        if ($url === '') return false;
+        return str_starts_with($url, MusicConfig::downloadUrl());
+    }
+
+    /**
+     * 本地文件名基准（不含扩展名）
+     *
+     * 平台歌曲用 source + raw_id 计算，不能用远程 URL：
+     * 各平台返回的 URL 带签名/时间戳，每次解析都不同，按 URL 命名会导致
+     * 已下载的文件永远匹配不上，页面只好继续回落到远程链接。
+     */
+    private static function fileBaseName(string $source, string $rawId): string
+    {
+        $rawId = trim($rawId);
+        if ($rawId === '') {
+            return '';
+        }
+        $source = strtolower($source !== '' ? $source : 'unknown');
+        return $source . '_' . md5($source . ':' . $rawId);
+    }
+
+    /**
+     * 生成本地文件名
+     *
+     * 有 raw_id 时按平台 ID 命名；手动音频（无 raw_id）退回 URL 哈希。
+     */
+    public static function buildFileName(string $source, string $rawId, string $url): string
+    {
+        $ext  = self::detectExtension($url);
+        $base = self::fileBaseName($source, $rawId);
+        if ($base === '') {
+            $base = strtolower($source !== '' ? $source : 'unknown')
+                . '_' . md5(self::normalizeUrl($url));
+        }
+        return $base . '.' . $ext;
+    }
+
+    /**
+     * 按 raw_id 查找已下载的本地文件（忽略扩展名差异）
+     *
+     * @return string|null 文件名（不含目录），未找到返回 null
+     */
+    public static function findLocalFile(string $source, string $rawId): ?string
+    {
+        $base = self::fileBaseName($source, $rawId);
+        if ($base === '') {
+            return null;
+        }
+        $dir = MusicConfig::downloadDir();
+        if (!is_dir($dir)) {
+            return null;
+        }
+        $files = glob($dir . $base . '.*');
+        if (!is_array($files)) {
+            return null;
+        }
+        foreach ($files as $file) {
+            if (is_file($file) && filesize($file) > 0) {
+                return basename($file);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 各平台下载所需的 Referer（部分 CDN 直链校验来源）
+     */
+    public static function refererHeaders(string $source): array
+    {
+        $map = [
+            'netease' => 'https://music.163.com',
+            'qqmusic' => 'https://y.qq.com',
+            'kugou'   => 'https://www.kugou.com',
+        ];
+        $referer = $map[strtolower($source)] ?? '';
+        return $referer === '' ? [] : ['Referer: ' . $referer];
+    }
+
+    /**
+     * 解析器统一出口：按需处理本地下载 → 精简
+     */
+    public static function finalize(array $data, HttpClient $http, string $cacheKey = ''): array
+    {
+        if (MusicConfig::downloadLocal() && !empty($data['url']) && is_string($data['url'])) {
+            try {
+                $data = self::downloadIfNeeded($data, $http, $cacheKey);
+            } catch (\Throwable $e) {
+                // 下载/入队失败时保持远程 URL
+            }
+        }
+        return self::slim($data);
+    }
+
+    /**
+     * 异步下载入口
+     */
+    public static function downloadIfNeeded(array $data, HttpClient $http, string $cacheKey = ''): array
+    {
+        $url         = (string) $data['url'];
+        $localPrefix = MusicConfig::downloadUrl();
+        $source      = strtolower((string) ($data['source'] ?? 'unknown'));
+        $rawId       = (string) ($data['raw_id'] ?? '');
+
+        // 已经是本地地址，无需再处理
+        if (str_starts_with($url, $localPrefix)) {
+            return $data;
+        }
+
+        // 已下载过 → 直接改写（平台歌曲按 raw_id 命中，不受 URL 变化影响）
+        if ($rawId !== '') {
+            $existing = self::findLocalFile($source, $rawId);
+            if ($existing !== null) {
+                $data['url'] = $localPrefix . $existing;
+                return $data;
+            }
+        }
+
+        $dir = MusicConfig::downloadDir();
+        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+            return $data;
+        }
+
+        $fileName = self::buildFileName($source, $rawId, $url);
+        $dest     = $dir . $fileName;
+
+        // 本地已有 → 直接改写
+        if (is_file($dest) && filesize($dest) > 0) {
+            $data['url'] = $localPrefix . $fileName;
+            return $data;
+        }
+
+        // 异步入队
+        if ($cacheKey !== '') {
+            self::enqueueDownload($url, $source, $rawId, $cacheKey);
+            return $data;
+        }
+
+        // 无 cacheKey → 同步兜底
+        if ($http->download($url, $dest, self::refererHeaders($source))) {
+            $data['url'] = $localPrefix . $fileName;
+        }
+        return $data;
+    }
+
+    /**
+     * 补交一次异步下载任务（缓存命中时使用）
+     */
+    public static function queueDownload(array $data, string $cacheKey): void
+    {
+        $url = (string) ($data['url'] ?? '');
+        if ($url === '' || $cacheKey === '' || self::isLocalUrl($url)) {
+            return;
+        }
+        self::enqueueDownload(
+            $url,
+            strtolower((string) ($data['source'] ?? 'unknown')),
+            (string) ($data['raw_id'] ?? ''),
+            $cacheKey
+        );
+    }
+
+    /**
+     * 缓存命中后的本地文件校正
+     *
+     * 优先按 raw_id 找本地文件；缓存里是本地地址但文件已丢失时，
+     * 把 url 置空，交由调用方删除缓存并重新解析。
+     *
+     * @param array $data 缓存中的数据（已 slim）
+     * @return array 校正后的数据（url 可能被改写或置空）
+     */
+    public static function resolveLocalCache(array $data): array
+    {
+        if (!MusicConfig::downloadLocal()) {
+            return $data;
+        }
+        $url = $data['url'] ?? '';
+        if (!is_string($url)) {
+            return $data;
+        }
+
+        $source = strtolower((string) ($data['source'] ?? 'unknown'));
+        $rawId  = (string) ($data['raw_id'] ?? '');
+        $prefix = MusicConfig::downloadUrl();
+
+        // 1. 平台歌曲：按 raw_id 定位，与远程 URL 是否变化无关
+        if ($rawId !== '') {
+            $existing = self::findLocalFile($source, $rawId);
+            if ($existing !== null) {
+                $data['url'] = $prefix . $existing;
+                return $data;
+            }
+            if ($url !== '' && str_starts_with($url, $prefix)) {
+                // 缓存里记的是本地地址，但文件已不存在 → 标记失效
+                $data['url'] = '';
+            }
+            return $data;
+        }
+
+        // 2. 手动音频：维持 URL 哈希匹配
+        if ($url === '' || str_starts_with($url, $prefix)) {
+            return $data;
+        }
+        $dir = MusicConfig::downloadDir();
+        if (!is_dir($dir)) {
+            return $data;
+        }
+        $fileName = self::buildFileName($source, '', $url);
+        if (is_file($dir . $fileName) && filesize($dir . $fileName) > 0) {
+            $data['url'] = $prefix . $fileName;
+        }
+        return $data;
+    }
+
+    /**
+     * 同步下载（供 refreshMusicUrl 使用）
+     */
+    public static function downloadSync(array $data, HttpClient $http): array
+    {
+        $url = $data['url'] ?? '';
+        if (!is_string($url) || $url === '') return $data;
+
+        $source = strtolower((string) ($data['source'] ?? 'unknown'));
+        $rawId  = (string) ($data['raw_id'] ?? '');
+        $prefix = MusicConfig::downloadUrl();
+
+        if ($rawId !== '') {
+            $existing = self::findLocalFile($source, $rawId);
+            if ($existing !== null) {
+                $data['url'] = $prefix . $existing;
+                return $data;
+            }
+        } elseif (str_starts_with($url, $prefix)) {
+            return $data;
+        }
+
+        $dir = MusicConfig::downloadDir();
+        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) return $data;
+
+        $fileName = self::buildFileName($source, $rawId, $url);
+        $dest     = $dir . $fileName;
+
+        if (!is_file($dest) || filesize($dest) <= 0) {
+            if (!$http->download($url, $dest, self::refererHeaders($source))) return $data;
+        }
+
+        $data['url'] = $prefix . $fileName;
+        return $data;
+    }
+
+    public static function detectExtension(string $url): string
+    {
+        $path = parse_url($url, PHP_URL_PATH) ?? '';
+        $ext  = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $allow = ['mp3', 'm4a', 'aac', 'flac', 'wav', 'ogg'];
+        return in_array($ext, $allow, true) ? $ext : 'mp3';
+    }
+
+    private static function enqueueDownload(string $url, string $source, string $rawId, string $cacheKey): void
+    {
+        try {
+            $cache = MusicParserFactory::getCache();
+            $http  = MusicParserFactory::getHttp();
+            if (!$cache || !$http) return;
+
+            $queue = new MusicDownloadQueue($cache, $http);
+            $queue->push($url, $source, $rawId, $cacheKey);
+        } catch (\Throwable $e) {
+            // 静默
+        }
     }
 }
 
@@ -442,13 +1033,26 @@ abstract class AbstractMusicParser
      */
     public function refreshIfExpired(string $id, array $cachedData): array
     {
+        // 命中缓存时先做本地文件校正（修复缓存里仍是远程 URL 的情况）
+        $cachedData = MusicHelper::resolveLocalCache($cachedData);
+
         $url = $cachedData['url'] ?? '';
-        if (empty($url) || !$this->http->isUrlAccessible($url)) {
+        $valid = false;
+
+        if (!empty($url)) {
+            if (MusicHelper::isLocalUrl($url)) {
+                $filePath = MusicConfig::downloadDir() . basename($url);
+                $valid = is_file($filePath) && filesize($filePath) > 0;
+            } else {
+                $valid = $this->http->isUrlAccessible($url);
+            }
+        }
+
+        if (!$valid) {
             $newData = $this->parse($id);
             if (!isset($newData['error'])) {
-                $cacheKey = $this->getCacheKey($id);
-                $this->cache->set($cacheKey, MusicHelper::slim($newData));
-                return MusicHelper::slim($newData);
+                $this->cache->set($this->getCacheKey($id), $newData);
+                return $newData;
             }
         }
         return $cachedData;
@@ -463,6 +1067,37 @@ abstract class AbstractMusicParser
     public function getCacheKey(string $id): string
     {
         return $this->getSourcePrefix() . '_' . $id;
+    }
+
+    /**
+     * 处理缓存命中
+     *
+     * 1. 按 raw_id 校正本地文件地址（远程 URL 带签名，每次解析都不同）
+     * 2. 缓存里是本地地址但文件已丢失 → 删除缓存，要求重新解析
+     * 3. 仍是远程地址且开启了本地下载 → 补交一次下载任务
+     *
+     * @param string $id     歌曲 ID
+     * @param array  $cached 缓存数据
+     * @return array|null 可用数据；null 表示需要重新解析
+     */
+    protected function resumeFromCache(string $id, array $cached): ?array
+    {
+        $resolved = MusicHelper::resolveLocalCache($cached);
+
+        if (($resolved['url'] ?? '') === '') {
+            $this->cache->delete($this->getCacheKey($id));
+            return null;
+        }
+
+        if (($resolved['url'] ?? '') !== ($cached['url'] ?? '')) {
+            $this->cache->set($this->getCacheKey($id), $resolved);
+        }
+
+        if (MusicConfig::downloadLocal() && !MusicHelper::isLocalUrl((string) $resolved['url'])) {
+            MusicHelper::queueDownload($resolved, $this->getCacheKey($id));
+        }
+
+        return $resolved;
     }
 
     /**
@@ -496,9 +1131,10 @@ class NeteaseParser extends AbstractMusicParser
         $needIds = [];
 
         foreach ($ids as $id) {
-            $cached = $this->cache->get($this->getCacheKey($id));
-            if ($cached !== null) {
-                $result[$id] = $cached;
+            $cached   = $this->cache->get($this->getCacheKey($id));
+            $resolved = $cached !== null ? $this->resumeFromCache($id, $cached) : null;
+            if ($resolved !== null) {
+                $result[$id] = $resolved;
             } else {
                 $needIds[] = $id;
             }
@@ -535,7 +1171,7 @@ class NeteaseParser extends AbstractMusicParser
                 'source' => 'Netease',
                 'raw_id' => $id,
             ];
-            $slim = MusicHelper::slim($data);
+            $slim = MusicHelper::finalize($data, $this->http, $this->getCacheKey($id));
             $this->cache->set($this->getCacheKey($id), $slim);
             $result[$id] = $slim;
         }
@@ -567,9 +1203,10 @@ class TencentParser extends AbstractMusicParser
         $needIds = [];
 
         foreach ($ids as $id) {
-            $cached = $this->cache->get($this->getCacheKey($id));
-            if ($cached !== null) {
-                $result[$id] = $cached;
+            $cached   = $this->cache->get($this->getCacheKey($id));
+            $resolved = $cached !== null ? $this->resumeFromCache($id, $cached) : null;
+            if ($resolved !== null) {
+                $result[$id] = $resolved;
             } else {
                 $needIds[] = $id;
             }
@@ -655,7 +1292,7 @@ class TencentParser extends AbstractMusicParser
                 'source' => 'QQMusic',
                 'raw_id' => $id,
             ];
-            $slim = MusicHelper::slim($data);
+            $slim = MusicHelper::finalize($data, $this->http, $this->getCacheKey($id));
             $this->cache->set($this->getCacheKey($id), $slim);
             $result[$id] = $slim;
         }
@@ -686,12 +1323,13 @@ class KugouParser extends AbstractMusicParser
         $result = [];
         $needIds = [];
 
-        foreach ($ids as $id) {
-            $cached = $this->cache->get($this->getCacheKey($id));
-            if ($cached !== null) {
-                $result[$id] = $cached;
+        foreach ($ids as $hash) {
+            $cached   = $this->cache->get($this->getCacheKey($hash));
+            $resolved = $cached !== null ? $this->resumeFromCache($hash, $cached) : null;
+            if ($resolved !== null) {
+                $result[$hash] = $resolved;
             } else {
-                $needIds[] = $id;
+                $needIds[] = $hash;
             }
         }
 
@@ -778,7 +1416,7 @@ class KugouParser extends AbstractMusicParser
                 'source' => 'Kugou',
                 'raw_id' => $hash,
             ];
-            $slim = MusicHelper::slim($data);
+            $slim = MusicHelper::finalize($data, $this->http, $this->getCacheKey($hash));
             $this->cache->set($this->getCacheKey($hash), $slim);
             $result[$hash] = $slim;
         }
@@ -792,12 +1430,19 @@ class KugouParser extends AbstractMusicParser
  *
  * @package XPro
  */
+/**
+ * 音乐解析器工厂类，负责创建解析器实例和文本行解析
+ *
+ * @package XPro
+ */
 class MusicParserFactory
 {
     /** @var FileCache|null 共享缓存实例 */
     private static ?FileCache $cache = null;
     /** @var HttpClient|null 共享 HTTP 客户端实例 */
     private static ?HttpClient $http = null;
+    /** @var bool shutdown 钩子是否已注册，防止重复注册 */
+    private static bool $shutdownRegistered = false;
 
     /**
      * 初始化共享依赖
@@ -809,7 +1454,23 @@ class MusicParserFactory
     public static function init(FileCache $cache, HttpClient $http): void
     {
         self::$cache = $cache;
-        self::$http = $http;
+        self::$http  = $http;
+    }
+
+    /**
+     * 获取共享缓存实例（供 MusicHelper 等复用）
+     */
+    public static function getCache(): ?FileCache
+    {
+        return self::$cache;
+    }
+
+    /**
+     * 获取共享 HTTP 客户端实例（供 MusicHelper 等复用）
+     */
+    public static function getHttp(): ?HttpClient
+    {
+        return self::$http;
     }
 
     /**
@@ -825,9 +1486,9 @@ class MusicParserFactory
         }
         return match ($source) {
             'Netease' => new NeteaseParser(self::$cache, self::$http),
-            'QQMusic'    => new TencentParser(self::$cache, self::$http),
-            'Kugou'  => new KugouParser(self::$cache, self::$http),
-            default     => null,
+            'QQMusic' => new TencentParser(self::$cache, self::$http),
+            'Kugou'   => new KugouParser(self::$cache, self::$http),
+            default   => null,
         };
     }
 
@@ -902,6 +1563,11 @@ class MusicParserFactory
      */
     public static function batchParseFromText(array $lines): array
     {
+        // 开启本地下载时，注册请求结束后的异步下载处理
+        if (MusicConfig::downloadLocal()) {
+            self::registerAsyncDownload();
+        }
+
         $custom = [];
         $groups = ['网易云音乐' => [], 'QQ音乐' => [], '酷狗音乐' => []];
         $order = [];
@@ -972,13 +1638,18 @@ class MusicParserFactory
     }
 
     /**
-     * 强制刷新某首歌曲的链接（删除旧缓存 → 重新解析 → 写入新缓存）
+     * 强制刷新某首歌曲的链接（删除旧缓存 → 重新解析 → 写回缓存）
+     *
+     * 前端播放器在链接失效时调用此接口。默认 sync = true：
+     * 开启本地下载时同步完成下载，保证返回的 url 立即可用，
+     * 避免前端拿到远程 URL 再次播放失败形成循环。
      *
      * @param string $source 平台标识（Netease / QQMusic / Kugou）
      * @param string $rawId  歌曲原始 ID
+     * @param bool   $sync   是否同步下载（默认 true）
      * @return array|null 成功返回歌曲数据，失败返回 null
      */
-    public static function refreshMusicUrl(string $source, string $rawId): ?array
+    public static function refreshMusicUrl(string $source, string $rawId, bool $sync = true): ?array
     {
         $parser = self::getParser($source);
         if (!$parser || !self::$cache) {
@@ -988,11 +1659,66 @@ class MusicParserFactory
         $cacheKey = $parser->getCacheKey($rawId);
         self::$cache->delete($cacheKey);
 
+        // parse() 内部已调用 MusicHelper::finalize()
+        // 异步模式下未命中本地文件时会入队并返回远程 URL
         $data = $parser->parse($rawId);
         if (isset($data['error'])) {
             return null;
         }
 
-        return MusicHelper::slim($data);
+        // 同步刷新：开启下载但拿到的是远程 URL，则直接下载并写回缓存
+        if ($sync && MusicConfig::downloadLocal()) {
+            $url = $data['url'] ?? '';
+            $localPrefix = MusicConfig::downloadUrl();
+            if ($url !== '' && !str_starts_with($url, $localPrefix)) {
+                $data = MusicHelper::downloadSync($data, self::$http);
+                self::$cache->set($cacheKey, $data);
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * 注册请求结束后的异步下载处理
+     *
+     * 仅注册一次；通过 register_shutdown_function 在响应结束后处理队列，
+     * 优先调用 fastcgi_finish_request 让客户端先收到响应。
+     */
+    private static function registerAsyncDownload(): void
+    {
+        if (self::$shutdownRegistered) {
+            return;
+        }
+        self::$shutdownRegistered = true;
+
+        register_shutdown_function(function () {
+            // 尽早结束响应，客户端不再等待
+            try {
+                if (function_exists('fastcgi_finish_request')) {
+                    fastcgi_finish_request();
+                } elseif (function_exists('litespeed_finish_request')) {
+                    litespeed_finish_request();
+                } else {
+                    while (ob_get_level() > 0) {
+                        @ob_end_flush();
+                    }
+                    @flush();
+                }
+            } catch (\Throwable $e) {
+                // 忽略
+            }
+
+            if (!self::$cache || !self::$http) {
+                return;
+            }
+
+            try {
+                $queue = new MusicDownloadQueue(self::$cache, self::$http);
+                $queue->process(MusicConfig::ASYNC_BATCH_SIZE);
+            } catch (\Throwable $e) {
+                // 静默失败，避免影响请求生命周期
+            }
+        });
     }
 }

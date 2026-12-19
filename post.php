@@ -116,33 +116,6 @@ $adjacentBg = static function (?\Widget\Contents\From $post): string {
                 <button type="submit" class="post-password-submit">验证密码</button>
             </form>
         </div>
-        <script>
-            (function () {
-                const toggleBtn = document.querySelector('.post-password-toggle');
-                if (!toggleBtn) return;
-                const eyeIcon = toggleBtn.querySelector('.icon-eye');
-                const eyeOffIcon = toggleBtn.querySelector('.icon-eye-off');
-                const pwdInput = document.getElementById('post-password-input');
-
-                toggleBtn.addEventListener('click', function () {
-                    const isShow = this.getAttribute('aria-pressed') === 'true';
-
-                    if (!isShow) {
-                        pwdInput.type = 'text';
-                        eyeIcon.classList.add('hidden');
-                        eyeOffIcon.classList.remove('hidden');
-                        this.setAttribute('aria-label', '隐藏密码');
-                        this.setAttribute('aria-pressed', 'true');
-                    } else {
-                        pwdInput.type = 'password';
-                        eyeIcon.classList.remove('hidden');
-                        eyeOffIcon.classList.add('hidden');
-                        this.setAttribute('aria-label', '显示密码');
-                        this.setAttribute('aria-pressed', 'false');
-                    }
-                });
-            })();
-        </script>
         <?php } else { ?>
             <?php $archive->content(); ?>
         <?php } ?>

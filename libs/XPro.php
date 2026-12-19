@@ -865,9 +865,59 @@ class XPro
         $index = self::_getOptions()->index;
         foreach ($cats as &$cat) {
             if (empty($cat['permalink']) && !empty($cat['slug'])) {
-                $cat['permalink'] = Router::url('category', ['slug' => $cat['slug']], $index);
+                $cat['permalink'] = Router::url('category', self::_categoryUrlParams($cat, $cats), $index);
             }
         }
+    }
+
+    /**
+     * 生成分类路由参数，兼容后台“分类路径”设置中的 {mid} / {slug} / {directory}
+     *
+     * @param array $cat     分类数据（含 mid、slug、parent）
+     * @param array $catTree 全部分类映射（mid => ['slug' => string, 'parent' => int]）
+     * @return array<string,string>
+     */
+    private static function _categoryUrlParams(array $cat, array $catTree): array
+    {
+        $chain = [];
+        $node  = $cat;
+        $guard = 0;
+        while (!empty($node['parent']) && isset($catTree[$node['parent']]) && $guard++ < 50) {
+            $node = $catTree[$node['parent']];
+            array_unshift($chain, (string) $node['slug']);
+        }
+        $chain[] = (string) ($cat['slug'] ?? '');
+
+        return [
+            'mid'       => (string) ($cat['mid'] ?? 0),
+            'slug'      => urlencode((string) ($cat['slug'] ?? '')),
+            'directory' => implode('/', array_map('urlencode', array_filter($chain, 'strlen'))),
+        ];
+    }
+
+    /**
+     * 生成页面路由参数，兼容后台“独立页面路径”设置中的 {cid} / {slug} / {directory}
+     *
+     * @param array $page     页面数据（含 cid、slug、parent）
+     * @param array $pageTree 全部分页映射（cid => ['slug' => string, 'parent' => int]）
+     * @return array<string,string>
+     */
+    private static function _pageUrlParams(array $page, array $pageTree): array
+    {
+        $chain = [];
+        $node  = $page;
+        $guard = 0;
+        while (!empty($node['parent']) && isset($pageTree[$node['parent']]) && $guard++ < 50) {
+            $node = $pageTree[$node['parent']];
+            array_unshift($chain, (string) $node['slug']);
+        }
+        $chain[] = (string) ($page['slug'] ?? '');
+
+        return [
+            'cid'       => (string) ($page['cid'] ?? 0),
+            'slug'      => urlencode((string) ($page['slug'] ?? '')),
+            'directory' => implode('/', array_map('urlencode', array_filter($chain, 'strlen'))),
+        ];
     }
 
     /**
@@ -1032,36 +1082,64 @@ class XPro
 
         $catMap = [];
         if (!empty($allCatMids)) {
-            $placeholders = implode(',', array_fill(0, count($allCatMids), '?'));
-            $metas        = $db->fetchAll(
-                $db->select('mid', 'name', 'slug')
+            $catTree = [];
+            $metas   = $db->fetchAll(
+                $db->select('mid', 'name', 'slug', 'parent')
                     ->from('table.metas')
-                    ->where('mid IN (' . $placeholders . ') AND type = ?', ...array_merge($allCatMids, ['category']))
+                    ->where('type = ?', 'category')
             );
             foreach ($metas as $meta) {
-                $mid  = (int) $meta['mid'];
-                $slug = (string) $meta['slug'];
+                $mid           = (int) $meta['mid'];
+                $catTree[$mid] = [
+                    'mid'    => $mid,
+                    'name'   => (string) $meta['name'],
+                    'slug'   => (string) $meta['slug'],
+                    'parent' => (int) $meta['parent'],
+                ];
+            }
+
+            foreach ($allCatMids as $mid) {
+                if (!isset($catTree[$mid])) {
+                    continue;
+                }
+                $slug = $catTree[$mid]['slug'];
                 $catMap[$mid] = [
-                    'name'      => (string) $meta['name'],
-                    'permalink' => $slug !== '' ? Router::url('category', ['slug' => $slug], $index) : '',
+                    'name'      => $catTree[$mid]['name'],
+                    'permalink' => $slug !== ''
+                        ? Router::url('category', self::_categoryUrlParams($catTree[$mid], $catTree), $index)
+                        : '',
                 ];
             }
         }
 
         $pageMap = [];
         if (!empty($allPageCids)) {
-            $placeholders = implode(',', array_fill(0, count($allPageCids), '?'));
-            $pages        = $db->fetchAll(
-                $db->select('cid', 'title', 'slug')
+            $pageTree = [];
+            $pages    = $db->fetchAll(
+                $db->select('cid', 'title', 'slug', 'parent')
                     ->from('table.contents')
-                    ->where('cid IN (' . $placeholders . ') AND type = ?', ...array_merge($allPageCids, ['page']))
+                    ->where('type = ?', 'page')
             );
             foreach ($pages as $page) {
-                $cid  = (int) $page['cid'];
-                $slug = (string) $page['slug'];
+                $cid            = (int) $page['cid'];
+                $pageTree[$cid] = [
+                    'cid'    => $cid,
+                    'title'  => (string) $page['title'],
+                    'slug'   => (string) $page['slug'],
+                    'parent' => (int) $page['parent'],
+                ];
+            }
+
+            foreach ($allPageCids as $cid) {
+                if (!isset($pageTree[$cid])) {
+                    continue;
+                }
+                $slug = $pageTree[$cid]['slug'];
                 $pageMap[$cid] = [
-                    'title'     => (string) $page['title'],
-                    'permalink' => $slug !== '' ? Router::url('page', ['slug' => $slug], $index) : '',
+                    'title'     => $pageTree[$cid]['title'],
+                    'permalink' => $slug !== ''
+                        ? Router::url('page', self::_pageUrlParams($pageTree[$cid], $pageTree), $index)
+                        : '',
                 ];
             }
         }

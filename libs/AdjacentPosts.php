@@ -178,7 +178,7 @@ class AdjacentPosts
      */
     private function fetchAdjacent(string $operator, string $order): ?array
     {
-        $cid = $this->widget->cid;
+        $cid = (int) $this->widget->cid;
         if ($cid === 0) {
             return null;
         }
@@ -190,14 +190,23 @@ class AdjacentPosts
             return self::$cache[$cacheKey];
         }
 
+        $created = (int) $this->widget->created;
+
+        $select = $this->db->select()->from('table.contents')
+            ->where('created < ?', time())
+            ->where('status = ?', 'publish')
+            ->where('type = ?', $this->widget->type)
+            ->where('password IS NULL');
+
+        if ($operator === '<') {
+            $select->where('(created < ? OR (created = ? AND cid < ?))', $created, $created, $cid);
+        } else {
+            $select->where('(created > ? OR (created = ? AND cid > ?))', $created, $created, $cid);
+        }
+
         $row = $this->db->fetchRow(
-            $this->db->select()->from('table.contents')
-                ->where("created {$operator} ?", $this->widget->created)
-                ->where('created < ?', time())
-                ->where('status = ?', 'publish')
-                ->where('type = ?', $this->widget->type)
-                ->where('password IS NULL')
-                ->order('created', $order)
+            $select->order('created', $order)
+                ->order('cid', $order)
                 ->limit(1)
         );
 
