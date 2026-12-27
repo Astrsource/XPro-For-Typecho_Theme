@@ -26,6 +26,13 @@ $permalink   = $archive->permalink;
 $categories  = $archive->categories ?? [];
 $tags        = $archive->tags ?? [];
 
+$expiredNoticeEnabled = $archive->is('post') && (string) ($this->options->expiredNotice ?? '1') !== '0';
+$lastModified         = (int) $archive->modified > 0 ? (int) $archive->modified : (int) $archive->created;
+$expiredDays          = $expiredNoticeEnabled ? (int) floor((time() - $lastModified) / 86400) : 0;
+$isExpired            = $expiredNoticeEnabled && (time() - $lastModified) > 90 * 86400;
+$expiredText          = '本文最后修改于 ' . XPro::formatDate($lastModified) . '，距现在已 ' . $expiredDays . ' 天未更新，内容可能已经过时，请酌情参考。';
+$expiredSnackbar      = '本文已 ' . $expiredDays . ' 天未更新，内容可能已过时';
+
 $adjacent    = new AdjacentPosts($archive);
 $prevPost    = $adjacent->getPrev();
 $nextPost    = $adjacent->getNext();
@@ -64,7 +71,7 @@ $adjacentBg = static function (?\Widget\Contents\From $post): string {
     <?php } ?>
     <span class="post-breadcrumb-current">正文</span>
 </nav>
-<article class="post-article" aria-label="文章正文">
+<article class="post-article" aria-label="文章正文" data-entry-type="post">
     <!-- 文章头部 -->
     <header class="post-header">
         <h1 class="post-title"><?php XPro::esc($archive->title); ?></h1>
@@ -117,6 +124,20 @@ $adjacentBg = static function (?\Widget\Contents\From $post): string {
             </form>
         </div>
         <?php } else { ?>
+            <?php if ($isExpired) { ?>
+            <!-- 过期文章提醒 -->
+            <div class="alert alert-warning post-expired-notice" role="status" data-expired-notice data-expired-cid="<?= (int) $archive->cid; ?>" data-expired-message="<?php XPro::esc($expiredSnackbar); ?>">
+                <div class="alert-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24">
+                        <path d="M12.866 3L21.392 18H4.359L12.866 3ZM12.866 5.5L6.428 16H19.179L12.866 5.5ZM11 10H13V14H11V10ZM11 15H13V17H11V15Z"></path>
+                    </svg>
+                </div>
+                <div class="alert-body">
+                    <p class="alert-title">文章内容可能已过时</p>
+                    <p class="alert-text"><?php XPro::esc($expiredText); ?></p>
+                </div>
+            </div>
+            <?php } ?>
             <?php $archive->content(); ?>
         <?php } ?>
     </div>

@@ -12,6 +12,85 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  * @package XPro
  */
 
+/**
+ * owo 表情系列多选框（选项前带首行表情预览）
+ */
+class XProOwoCheckbox extends \Typecho\Widget\Helper\Form\Element
+{
+    /** @var array<string,\Typecho\Widget\Helper\Layout> 选项输入框映射 */
+    private array $options = [];
+
+    /**
+     * 初始化当前输入项
+     *
+     * @param string|null $name 表单元素名称
+     * @param array|null  $options 选项数据（系列名 => 预览信息）
+     * @return \Typecho\Widget\Helper\Layout|null
+     */
+    public function input(?string $name = null, ?array $options = null): ?\Typecho\Widget\Helper\Layout
+    {
+        $wrap = new \Typecho\Widget\Helper\Layout('div', ['class' => 'xpro-owo-checks']);
+        foreach ($options as $value => $info) {
+            $value = (string) $value;
+            $id    = $this->name . '-' . substr(md5($value), 0, 8);
+
+            $item = new \Typecho\Widget\Helper\Layout('label', [
+                'class' => 'xpro-owo-check',
+                'for'   => $id,
+            ]);
+
+            $input = new \Typecho\Widget\Helper\Layout('input');
+            $input->setAttribute('type', 'checkbox')
+                ->setAttribute('name', $this->name . '[]')
+                ->setAttribute('value', $value)
+                ->setAttribute('id', $id);
+            $this->inputs[]       = $input;
+            $this->options[$value] = $input;
+            $item->addItem($input);
+
+            $preview = new \Typecho\Widget\Helper\Layout('img', [
+                'class'             => 'xpro-owo-check-icon',
+                'src'               => (string) ($info['src'] ?? ''),
+                'alt'               => (string) ($info['label'] ?? $value),
+                'loading'           => 'lazy',
+                'referrerpolicy'    => 'no-referrer',
+                'data-owo-bilibili' => (string) ($info['bilibili'] ?? ''),
+                'data-owo-local'    => (string) ($info['local'] ?? ''),
+                'data-owo-path'     => (string) ($info['path'] ?? ''),
+            ]);
+            $item->addItem($preview);
+
+            $label = new \Typecho\Widget\Helper\Layout('span');
+            $label->html(htmlspecialchars((string) ($info['label'] ?? $value), ENT_QUOTES, 'UTF-8'));
+            $item->addItem($label);
+
+            $wrap->addItem($item);
+        }
+
+        $this->container($wrap);
+        return $this->inputs[0] ?? null;
+    }
+
+    /**
+     * 设置表单元素值
+     *
+     * @param mixed $value 表单元素值
+     */
+    protected function inputValue($value)
+    {
+        $values = isset($value) ? (is_array($value) ? $value : [$value]) : [];
+        foreach ($this->options as $option) {
+            $option->removeAttribute('checked');
+        }
+        foreach ($values as $value) {
+            $key = (string) $value;
+            if (isset($this->options[$key])) {
+                $this->options[$key]->setAttribute('checked', 'true');
+            }
+        }
+    }
+}
+
 
 /**
  * 主题外观配置面板
@@ -190,6 +269,75 @@ function themeConfig($form) {
         }
         .typecho-option-submit .btn.primary:hover { background: #40a9ff; border-color: #40a9ff; }
 
+        /* ============ owo 表情设置 ============ */
+        .xpro-owo-checks {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+            gap: 8px;
+            margin-top: 8px;
+        }
+        .xpro-owo-check {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            border: 1px solid #d8dee8;
+            border-radius: 8px;
+            background: #fff;
+            color: #4b5563;
+            font-size: 13px;
+            cursor: pointer;
+            transition: border-color 0.2s, box-shadow 0.2s, color 0.2s;
+        }
+        .xpro-owo-check:hover {
+            border-color: #1890ff;
+            color: #1890ff;
+        }
+        .xpro-owo-check input[type="checkbox"] {
+            margin: 0;
+            accent-color: #1890ff;
+            flex-shrink: 0;
+        }
+        .xpro-owo-check-icon {
+            width: 24px;
+            height: 24px;
+            object-fit: contain;
+            flex-shrink: 0;
+            display: block;
+        }
+        .xpro-owo-check span {
+            line-height: 1.4;
+            word-break: break-all;
+        }
+        .xpro-tab-panel .typecho-option .description {
+            max-width: 100%;
+            overflow-wrap: anywhere;
+            color: #8a94a6;
+            font-size: 12px;
+            margin-top: 7px;
+            line-height: 1.7;
+        }
+        .xpro-tab-panel .typecho-option pre {
+            max-width: 100%;
+            box-sizing: border-box;
+            overflow-x: auto;
+            margin: 8px 0;
+            padding: 10px 12px;
+            background: #f6f8fa;
+            border: 1px solid #e8edf3;
+            border-radius: 6px;
+            color: #4b5563;
+            font-size: 12px;
+            line-height: 1.6;
+            white-space: pre;
+        }
+        .xpro-tab-panel .typecho-option pre code {
+            display: block;
+            min-width: 0;
+            color: inherit;
+            overflow-wrap: normal;
+        }
+
         /* ============ 移动端适配 ============ */
         @media (max-width: 720px) {
             .xpro-tabs-content { padding: 12px 10px 18px; }
@@ -203,6 +351,7 @@ XPRO_CSS;
     <button type="button" class="xpro-tab-btn active" data-target="xpro-tab-basic" role="tab" aria-selected="true" tabindex="0">基础设置</button>
     <button type="button" class="xpro-tab-btn" data-target="xpro-tab-home" role="tab" aria-selected="false" tabindex="-1">首页设置</button>
     <button type="button" class="xpro-tab-btn" data-target="xpro-tab-func" role="tab" aria-selected="false" tabindex="-1">功能设置</button>
+    <button type="button" class="xpro-tab-btn" data-target="xpro-tab-comment" role="tab" aria-selected="false" tabindex="-1">owo表情设置</button>
     <button type="button" class="xpro-tab-btn" data-target="xpro-tab-sidebar" role="tab" aria-selected="false" tabindex="-1">侧边栏设置</button>
 </div>
 XPRO_TABS;
@@ -223,7 +372,7 @@ XPRO_TABS;
         var content = document.createElement("div");
         content.className = "xpro-tabs-content";
 
-        var panelIds = ["xpro-tab-basic", "xpro-tab-home", "xpro-tab-func", "xpro-tab-sidebar"];
+        var panelIds = ["xpro-tab-basic", "xpro-tab-home", "xpro-tab-func", "xpro-tab-comment", "xpro-tab-sidebar"];
         var panels = {};
         panelIds.forEach(function (id) {
             var div = document.createElement("div");
@@ -241,7 +390,7 @@ XPRO_TABS;
         }
 
         function moveField(name, tabId) {
-            var input = document.querySelector('input[name="' + name + '"], select[name="' + name + '"], textarea[name="' + name + '"]');
+            var input = document.querySelector('input[name="' + name + '"], input[name="' + name + '[]"], select[name="' + name + '"], textarea[name="' + name + '"]');
             if (input) {
                 var option = input.closest(".typecho-option");
                 if (option && panels[tabId]) {
@@ -251,9 +400,10 @@ XPRO_TABS;
         }
 
         var map = {
-            "xpro-tab-basic": ["logoUrl", "logoDarkUrl", "themecolor", "themelayout"],
-            "xpro-tab-home": ["notice", "sticky", "carouselBanner"],
-            "xpro-tab-func": ["gravatars", "hotSearchTimeRange", "musicDownloadLocal","showCopyright", "sitefooter", "add_head", "add_body"],
+            "xpro-tab-basic": ["logoUrl", "logoDarkUrl", "defaultPlaceholder", "themecolor", "themelayout", "appearanceSettings"],
+            "xpro-tab-home": ["notice", "sticky", "carouselBanner", "carouselPersist"],
+            "xpro-tab-func": ["gravatars", "hotSearchTimeRange", "musicDownloadLocal", "videojsSource", "livePhotoKitSource", "livePhotoMuted", "externalLinkRedirect", "articleThumbnail", "showCopyright", "expiredNotice", "sitefooter", "add_head", "add_body"],
+            "xpro-tab-comment": ["owoCdnSource", "owoCdnCustom", "owoDefaultEnabled", "owoCustom"],
             "xpro-tab-sidebar": ["sidebarIcons", "sidebarMenu"]
         };
 
@@ -262,6 +412,57 @@ XPRO_TABS;
                 moveField(name, tabId);
             });
         }
+
+        var OWO_DEFAULT_CDN = "https://example.com";
+
+        function getOwoCdnSource() {
+            var checked = form.querySelector('input[name="owoCdnSource"]:checked');
+            return checked ? checked.value : "bilibili";
+        }
+
+        function getOwoCustomPrefix() {
+            var input = form.querySelector('input[name="owoCdnCustom"]');
+            var value = input ? input.value.trim() : "";
+            if (!value) value = OWO_DEFAULT_CDN;
+            return value.replace(/\/+$/, "");
+        }
+
+        function syncOwoCdnUi() {
+            var source = getOwoCdnSource();
+            var customInput = form.querySelector('input[name="owoCdnCustom"]');
+            var customOption = customInput ? customInput.closest(".typecho-option") : null;
+            if (customOption) {
+                customOption.style.display = source === "custom" ? "" : "none";
+            }
+            var prefix = getOwoCustomPrefix();
+            var previews = form.querySelectorAll("img.xpro-owo-check-icon");
+            previews.forEach(function (img) {
+                var src = "";
+                if (source === "local") {
+                    src = img.getAttribute("data-owo-local") || "";
+                } else if (source === "custom") {
+                    var path = img.getAttribute("data-owo-path") || "";
+                    src = path ? prefix + "/" + path : (img.getAttribute("data-owo-bilibili") || "");
+                } else {
+                    src = img.getAttribute("data-owo-bilibili") || "";
+                }
+                if (src) {
+                    img.src = src;
+                }
+            });
+        }
+
+        form.addEventListener("change", function (e) {
+            if (e.target && e.target.name === "owoCdnSource") {
+                syncOwoCdnUi();
+            }
+        });
+        form.addEventListener("input", function (e) {
+            if (e.target && e.target.name === "owoCdnCustom") {
+                syncOwoCdnUi();
+            }
+        });
+        syncOwoCdnUi();
 
         var buttons = Array.prototype.slice.call(document.querySelectorAll(".xpro-tab-btn"));
         var STORAGE_KEY = "xpro_theme_active_tab";
@@ -312,6 +513,15 @@ XPRO_JS;
     $logoDarkUrl = new \Typecho\Widget\Helper\Form\Element\Text('logoDarkUrl', null, null, _t('站点 LOGO 地址（暗色模式）'), _t('填入图片 URL'));
     $form->addInput($logoDarkUrl->addRule('url', _t('请填写合法 URL')));
 
+    $defaultPlaceholder = new \Typecho\Widget\Helper\Form\Element\Text(
+        'defaultPlaceholder',
+        null,
+        null,
+        _t('默认占位图'),
+        _t('填入图片 URL，用于轮播图未指定图片、侧边栏文章无封面、作者无封面、音乐卡片无封面等场景；留空则使用主题 <code>assets/images/noscreen.png</code> 图片。')
+    );
+    $form->addInput($defaultPlaceholder);
+
     $notice = new \Typecho\Widget\Helper\Form\Element\Textarea('notice', null, null, _t('站点公告'), _t('填入公告内容'));
     $form->addInput($notice);
 
@@ -331,6 +541,18 @@ XPRO_JS;
         'full' => _t('全宽布局'),
     ], 'boxed', _t('主题布局'), _t('选择主题布局'));
     $form->addInput($themelayout);
+
+    $appearanceSettings = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'appearanceSettings',
+        [
+            '0' => _t('关闭'),
+            '1' => _t('开启'),
+        ],
+        '1',
+        _t('外观设置'),
+        _t('开启后，游客可以在前台自由选择站点颜色与站点布局，选择结果保存在各自浏览器中，仅对其本人生效。')
+    );
+    $form->addInput($appearanceSettings);
 
     $gravatars = new \Typecho\Widget\Helper\Form\Element\Select('gravatars', [
         'https://www.gravatar.com/avatar/' => _t('gravatar的www源'),
@@ -358,6 +580,15 @@ XPRO_JS;
     );
     $form->addInput($carouselBanner);
 
+    $carouselPersist = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'carouselPersist',
+        ['1' => _t('开启'), '0' => _t('关闭')],
+        '1',
+        _t('轮播图常驻'),
+        _t('开启后所有页面均显示首页轮播图；关闭后仅首页第一页显示轮播图，第二页开始不再显示。')
+    );
+    $form->addInput($carouselPersist);
+
     $hotSearchTimeRange = new \Typecho\Widget\Helper\Form\Element\Text(
         'hotSearchTimeRange',
         null,
@@ -381,6 +612,129 @@ XPRO_JS;
     );
     $form->addInput($musicDownloadLocal);
 
+    $videojsSource = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'videojsSource',
+        array(
+            'local' => _t('本地（assets/js/videojs）'),
+            'cdn' => _t('CDN（jsDelivr）'),
+            'jsdmirror' => _t('CDN（jsdmirror 镜像）'),
+        ),
+        'local',
+        _t('Video.js 加载方式'),
+        _t('视频卡片播放器 Video.js 10 的资源来源。选择本地时从主题 <code>assets/js/videojs/</code> 目录加载，选择 CDN 时从 jsDelivr 或 jsdmirror 镜像加载。')
+    );
+    $form->addInput($videojsSource);
+
+    $livePhotoKitSource = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'livePhotoKitSource',
+        array(
+            'local' => _t('本地（assets/js/livephotoskit）'),
+            'cdn' => _t('官方 CDN（cdn.apple-livephotoskit.com）'),
+        ),
+        'local',
+        _t('Live Photo 脚本来源'),
+        _t('Apple Live Photo 播放器 LivePhotosKit.js 的加载来源。选择本地时从主题 <code>assets/js/livephotoskit/livephotoskit.js</code> 加载；选择官方 CDN 时从 <code>https://cdn.apple-livephotoskit.com/lpk/1/livephotoskit.js</code> 加载。仅当文章包含 Apple Live Photo 时才会按需加载该脚本。')
+    );
+    $form->addInput($livePhotoKitSource);
+
+    $livePhotoMuted = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'livePhotoMuted',
+        array(
+            '1' => _t('静音'),
+            '0' => _t('播放声音'),
+        ),
+        '1',
+        _t('Live Photo 默认静音'),
+        _t('控制 Live Photo 播放时的默认声音状态。Android Motion Photo 可通过卡片左上角的音量按钮随时切换；Apple Live Photo 由 LivePhotosKit 渲染，选择「播放声音」时会同步播放视频中的声音（受浏览器自动播放策略限制时仍会静音播放）。')
+    );
+    $form->addInput($livePhotoMuted);
+
+    $externalLinkRedirect = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'externalLinkRedirect',
+        ['1' => _t('开启'), '0' => _t('关闭')],
+        '1',
+        _t('外链跳转'),
+        _t('开启后，文章正文中的外部链接会先进入中转提示页，3 秒后自动跳转到目标地址，并在新窗口打开。本站同域链接不处理，子域名视为外部链接；关闭后外部链接仍会在新窗口打开，但不再经过中转提示页。如需让单个链接跳过处理，可在链接标签上添加 <code>data-no-external</code> 属性。')
+    );
+    $form->addInput($externalLinkRedirect);
+
+    $articleThumbnail = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'articleThumbnail',
+        ['1' => _t('开启'), '0' => _t('关闭')],
+        '0',
+        _t('文章缩略图功能'),
+        _t('开启后，首页、分类、标签、作者页等调用 article.php 的文章卡片图片将使用本地生成的缩略图（480px 正方形裁剪），生成的缩略图永久缓存到 <code>usr/uploads/.xpro-thumbs/</code> 目录并重复使用；远程图片会由服务端无 Referer 抓取并缓存到本地，避免防盗链导致图片无法显示。')
+    );
+    $form->addInput($articleThumbnail);
+
+    $owoCdnSource = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'owoCdnSource',
+        array(
+            'bilibili' => _t('哔哩哔哩原生 CDN'),
+            'local'    => _t('本地源'),
+            'custom'   => _t('自定义CDN'),
+        ),
+        'bilibili',
+        _t('owo 表情 CDN 源'),
+        _t('评论与编辑器 owo 表情图片的加载源。哔哩哔哩原生 CDN 使用各表情系列的原生链接；本地源从主题 <code>assets/owo/系列名/表情名.扩展名</code> 加载；自定义CDN 按下方填写的前缀拼接 <code>系列名/表情名.扩展名</code>，目录结构与本地源一致。'
+         . '<br><strong>本地源说明：</strong>主题不自带表情包，需要自行从以下链接下载，并解压放进主题 <code>assets/owo/</code> 文件夹里：'
+         .'<br>蓝奏云：<a href="https://wwauz.lanzouw.com/ilRCf4khuv6j" target="_blank" rel="noopener noreferrer">https://wwauz.lanzouw.com/ilRCf4khuv6j</a> 密码:adqk</a>'
+         . '<br>123云盘：<a href="https://1857327812.share.123pan.cn/123pan/mcEuvd-8FjXv" target="_blank" rel="noopener noreferrer">https://1857327812.share.123pan.cn/123pan/mcEuvd-8FjXv</a>'
+         . '<br>百度网盘：<a href="https://pan.baidu.com/s/14XiHtX_lr3hXiBa6H74aIA?pwd=1234" target="_blank" rel="noopener noreferrer">https://pan.baidu.com/s/14XiHtX_lr3hXiBa6H74aIA?pwd=1234</a> 提取码: 1234')
+    );
+    $form->addInput($owoCdnSource);
+
+    $owoCdnCustom = new \Typecho\Widget\Helper\Form\Element\Text(
+        'owoCdnCustom',
+        null,
+        OwoHelper::DEFAULT_CUSTOM_CDN,
+        _t('自定义 CDN 链接前缀'),
+        _t('仅当 CDN 源选择「自定义CDN」时生效。填写 CDN 链接前缀，例如 <code>https://example.com</code>；图片按 <code>前缀/系列名/表情名.扩展名</code> 拼接，系列名、表情名及扩展名需与本地源一致。')
+    );
+    $owoCdnCustom->input->setAttribute('placeholder', OwoHelper::DEFAULT_CUSTOM_CDN);
+    $form->addInput($owoCdnCustom);
+
+    $owoPreviews = OwoHelper::getFolderPreviews();
+    $owoFolders  = array_keys($owoPreviews);
+    $owoDefaultEnabled = new XProOwoCheckbox(
+        'owoDefaultEnabled',
+        $owoPreviews,
+        $owoFolders,
+        _t('默认启用表情'),
+        _t('评论与编辑器表情选择器中默认启用的 owo 表情系列（可多选）。默认启用全部表情系列；取消勾选后对应系列不会显示在表情选择器中。')
+    );
+    $form->addInput($owoDefaultEnabled);
+
+    $owoCustom = new \Typecho\Widget\Helper\Form\Element\Textarea(
+        'owoCustom',
+        null,
+        OwoHelper::getCustomJsonRaw(),
+        _t('自定义表情'),
+        _t('手动添加自定义表情包，使用 owo 的 JSON 格式（顶级键为系列名称，每个系列包含 <code>type</code> 与 <code>container</code>）。<code>type</code> 为 <code>image</code> 时表示图片表情，<code>icon</code> 可填写完整图片链接、<code>&lt;img src="..."&gt;</code> 标签（自动提取 src）或 <code>系列名/表情名.扩展名</code> 形式的相对路径（按当前 CDN 源拼接）；<code>type</code> 为 <code>emoticon</code> 或其他值时表示文字/字符表情，<code>icon</code> 或 <code>text</code> 作为显示与插入内容。留空则不使用自定义表情。<br><pre><code>{
+  "我的表情": {
+    "type": "image",
+    "container": [
+      {"icon": "https://emoji.com/happy.png","data": "::(我的表情:开心)","text": "开心"},
+      {"icon": "&lt;img src=\'https://emoji.com/sad.png\'&gt;","data": "::(我的表情:悲伤)","text": "悲伤"}
+    ]
+  },
+  "颜文字": {
+    "type": "emoticon",
+    "container": [
+      {"icon": "OωO","text": "哇哦"},
+      {"icon": "|´・ω・)ノ","text": "Hi"}
+    ]
+  },
+  "emoji":{
+    "type": "emoji",
+    "container": [
+      {"icon": "😀","text": ""}
+    ]
+  }
+ }</code></pre>保存后会写入主题 <code>libs/cache/owo/custom.json</code>，请确保 JSON 格式正确。使用「主题数据备份」时，若自定义表情不为空，该文件会一并复制备份，并在还原时恢复。可自行搜索owo表情添加，如：<a href="https://owo.liuqingming.com" target="_blank" rel="noopener noreferrer">https://owo.liuqingming.com</a>')
+    );
+    $form->addInput($owoCustom);
+
     $showCopyright = new \Typecho\Widget\Helper\Form\Element\Radio(
         'showCopyright',
         ['1' => _t('开启'), '0' => _t('关闭')],
@@ -389,6 +743,15 @@ XPRO_JS;
         _t('是否在文章底部展示 CC BY-NC-SA 4.0 版权信息')
     );
     $form->addInput($showCopyright);
+
+    $expiredNotice = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'expiredNotice',
+        ['1' => _t('开启'), '0' => _t('关闭')],
+        '1',
+        _t('过期文章提醒'),
+        _t('开启后，最后修改于 90 天之前的文章会在正文顶部显示 alert-warning 提示框，并弹出 Snackbar 提醒。')
+    );
+    $form->addInput($expiredNotice);
 
     $sidebarIcons = new \Typecho\Widget\Helper\Form\Element\Textarea(
         'sidebarIcons',
@@ -447,6 +810,45 @@ XPRO_JS;
         _t('footer() 函数挂载的内容，支持 HTML 格式。建议添加script等标签。')
     );
     $form->addInput($add_body);
+}
+
+/**
+ * 保存主题配置
+ *
+ * 自定义表情 JSON 体积较大，单独保存到主题缓存文件，避免 options 表 value 字段溢出；
+ * 其余配置仍按 Typecho 默认格式保存到 theme:<主题名> 选项行。
+ *
+ * @param array $settings 表单提交的配置
+ * @param bool  $isInit   是否为启用主题时的初始化保存
+ * @return bool
+ */
+function themeConfigHandle(array $settings, bool $isInit): bool
+{
+    $owoCustom = isset($settings['owoCustom']) ? (string) $settings['owoCustom'] : '';
+    unset($settings['owoCustom']);
+    OwoHelper::saveCustomJson($owoCustom);
+
+    $theme = basename(dirname(__DIR__));
+    $name  = 'theme:' . $theme;
+    $db    = \Typecho\Db::get();
+    $row   = $db->fetchRow(
+        $db->select('name')->from('table.options')->where('name = ?', $name)->limit(1)
+    );
+    $value = json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($row) {
+        $db->query(
+            $db->update('table.options')->rows(['value' => $value])->where('name = ?', $name)
+        );
+    } else {
+        $db->query(
+            $db->insert('table.options')->rows([
+                'name'  => $name,
+                'value' => $value,
+                'user'  => 0,
+            ])
+        );
+    }
+    return true;
 }
 
 /**
@@ -530,12 +932,53 @@ function themeFields($layout) {
             margin-top: 6px;
             line-height: 1.6;
         }
+        #custom-field .field-value input[type="radio"] {
+            display: none;
+        }
+        #custom-field .field-value input[type="radio"] + label {
+            display: inline-flex;
+            align-items: center;
+            padding: 5px 14px;
+            margin: 0 8px 0 0;
+            border: 1px solid #d9d9d9;
+            border-radius: 999px;
+            background: #fff;
+            color: #4b5563;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-sizing: border-box;
+        }
+        #custom-field .field-value input[type="radio"] + label:hover {
+            border-color: #1890ff;
+            color: #1890ff;
+        }
+        #custom-field .field-value input[type="radio"]:checked + label {
+            background: #e8f3ff;
+            border-color: #1890ff;
+            color: #1890ff;
+            font-weight: 600;
+            box-shadow: 0 0 0 3px rgba(24, 144, 255, 0.1);
+        }
         #custom-field > .add {
             margin-top: 14px;
             padding-top: 14px;
             border-top: 1px solid #f0f0f0;
         }
     </style>';
+
+    $sidebarToc = new \Typecho\Widget\Helper\Form\Element\Radio(
+        'sidebarToc',
+        [
+            '1' => _t('开启'),
+            '0' => _t('关闭'),
+        ],
+        '1',
+        _t('侧边栏文章目录'),
+        _t('是否在文章页右侧边栏显示文章目录树，默认开启；关闭后侧边栏不再显示文章目录。')
+    );
+    $layout->addItem($sidebarToc);
 
     $k = new \Typecho\Widget\Helper\Form\Element\Text('keyword', null, null, _t('自定义关键词'), _t('在这里填入关键词，请以半角逗号 "," 分割多个关键字。'));
     $layout->addItem($k);

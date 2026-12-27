@@ -12,10 +12,11 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 
 use Typecho\Widget;
 
-$themeUrl = rtrim((string) $this->options->themeUrl, '/');
-$noscreen = $themeUrl . '/assets/images/noscreen.png';
+$noscreen = XPro::defaultPlaceholder();
 
-$recentComments = Widget::widget('Widget\Comments\Recent');
+$recentLimit     = max(1, (int) ($this->options->commentsListSize ?? 5));
+$recentFetchSize = min(50, max(20, $recentLimit * 4));
+$recentComments  = Widget::widget('Widget\Comments\Recent', 'pageSize=' . $recentFetchSize);
 
 $hotPosts = Widget::widget('Widget\Post\Hot', 'pageSize=5');
 
@@ -31,13 +32,17 @@ $formatHeat = static function (int $num): string {
 $isPostPage = $this->is('post');
 $relatedPosts = null;
 $tocItems     = [];
+$sidebarTocEnabled = true;
 
 if ($isPostPage) {
     /* 相关文章：Typecho 官方按标签关联（文章无标签时无结果，回退热门文章） */
     $this->related(6)->to($relatedPosts);
 
+    /* 侧边栏文章目录开关：默认开启，仅自定义字段明确关闭时隐藏 */
+    $sidebarTocEnabled = (string) ($this->fields->sidebarToc ?? '1') !== '0';
+
     /* 文章目录：解析已渲染正文中的 h1-h6 */
-    if (!$this->hidden) {
+    if (!$this->hidden && $sidebarTocEnabled) {
         $contentHtml = (string) $this->content;
         /* 排除时间线卡片（其标题由下方 class 判断兜底排除） */
         $contentHtml = preg_replace('#<ol class="timeline">.*?</ol>#is', '', $contentHtml) ?? $contentHtml;
@@ -60,7 +65,9 @@ if ($isPostPage) {
                 if ($id === '') {
                     continue;
                 }
-                $tocItems[] = ['level' => $level, 'id' => $id, 'text' => $text];
+                /* 目录最多三级：h1/h2 为第一级，h3 为第二级，h4~h6 统一归为最后一级 */
+                $tocLevel = $level <= 2 ? 2 : min($level, 4);
+                $tocItems[] = ['level' => $tocLevel, 'id' => $id, 'text' => $text];
             }
         }
     }
@@ -111,7 +118,7 @@ $renderBasePost = static function ($post, int $index, string $heatLabel = '热�
     </div>
 
     <!-- 文章目录（仅文章页） -->
-    <?php if (!empty($tocItems)) { ?>
+    <?php if (!empty($tocItems) && $sidebarTocEnabled) { ?>
     <section class="side-section toc" aria-label="文章目录">
         <div class="side-section-header">
             <h2 class="side-section-title">文章目录</h2>
@@ -127,18 +134,38 @@ $renderBasePost = static function ($post, int $index, string $heatLabel = '热�
     <?php } ?>
 
     <!-- 最近评论 -->
-    <section class="side-section" aria-label="最近评论">
+    <section class="side-section comments" aria-label="最近评论">
         <div class="side-section-header">
             <h2 class="side-section-title">最近评论</h2>
         </div>
-        <div class="side-section-body">
+        <div class="side-section-body rc-list">
+            <?php $recentShown = 0; ?>
             <?php if ($recentComments->have()) { ?>
                 <?php while ($recentComments->next()) { ?>
                     <?php
+                    if ($recentShown >= $recentLimit) {
+                        break;
+                    }
+                    $commentOwnerId = (int) $recentComments->ownerId;
+                    $recentRow      = [
+                        'coid'      => (int) $recentComments->coid,
+                        'parent'    => (int) $recentComments->parent,
+                        'authorId'  => (int) $recentComments->authorId,
+                        'mail'      => (string) $recentComments->mail,
+                        'isPrivate' => $recentComments->isPrivate,
+                    ];
+                    $isPrivate = PrivateComment::isPrivate($recentRow);
+                    if ($isPrivate && !PrivateComment::canView($recentRow, $commentOwnerId)) {
+                        continue;
+                    }
+                    $recentShown++;
                     $commentAuthor = (string) $recentComments->author;
                     $commentMail   = (string) $recentComments->mail;
                     $commentTime   = (int) $recentComments->created;
-                    $commentText   = XPro::excerpt((string) $recentComments->content, 80);
+                    $commentText   = (string) $recentComments->text;
+                    $commentText   = ReplyVisible::stripShortcodes($commentText);
+                    $commentText   = ReplyVisible::stripRenderedBlocks($commentText, false);
+                    $commentText   = AjaxComment::renderCommentText($commentText);
                     $commentLink   = (string) $recentComments->permalink;
                     /* quote 链接截断评论分页段（/comment-page-N）并去掉锚点，点击仅进入文章 */
                     $commentQuoteLink = preg_replace('#/comment-page-\d+#i', '', $commentLink) ?? $commentLink;
@@ -146,23 +173,28 @@ $renderBasePost = static function ($post, int $index, string $heatLabel = '热�
                     $commentTitle  = (string) $recentComments->title;
                     $isAuthor      = $recentComments->authorId > 0 && $recentComments->authorId === $recentComments->ownerId;
                     ?>
-                    <article class="comment-item" data-href="<?= XPro::esc($commentLink, true) ?>" aria-label="<?php XPro::esc($commentAuthor . '的评论'); ?>">
-                        <img src="<?php XPro::avatar($commentMail, 100, false, (int) $recentComments->authorId); ?>" alt="<?php XPro::esc($commentAuthor . '的头像'); ?>" class="avatar" loading="lazy">
-                        <div class="comment-item-body">
-                            <div class="comment-item-meta">
-                                <a href="<?php $recentComments->url(); ?>" class="comment-item-author"><?php XPro::esc($commentAuthor); ?></a>
+                    <article class="rc-item<?= $isPrivate ? ' is-private' : ''; ?>" data-href="<?= XPro::esc($commentLink, true) ?>" aria-label="<?php XPro::esc($commentAuthor . '的评论'); ?>">
+                        <img src="<?php XPro::avatar($commentMail, 100, false, (int) $recentComments->authorId); ?>" alt="<?php XPro::esc($commentAuthor . '的头像'); ?>" class="rc-avatar" loading="lazy">
+                        <div class="rc-main">
+                            <div class="rc-head">
+                                <a href="<?php $recentComments->url(); ?>" class="rc-author"><?php XPro::esc($commentAuthor); ?></a>
                                 <?php if ($isAuthor) { ?>
-                                <span class="comment-item-badge">作者</span>
+                                <span class="rc-badge">作者</span>
                                 <?php } ?>
-                                <time class="comment-item-date" datetime="<?php XPro::esc(XPro::formatIsoDate($commentTime)); ?>"><?php XPro::esc(XPro::relativeTime($commentTime)); ?></time>
+                                <?php if ($isPrivate) { echo PrivateComment::renderBadge('rc-badge'); } ?>
+                                <time class="rc-time" datetime="<?php XPro::esc(XPro::formatIsoDate($commentTime)); ?>"><?php XPro::esc(XPro::relativeTime($commentTime)); ?></time>
                             </div>
-                            <p class="comment-item-text"><?php XPro::esc($commentText); ?></p>
-                            <a class="comment-item-quote" href="<?php XPro::esc($commentQuoteLink); ?>"><?php XPro::esc($commentTitle); ?></a>
+                            <div class="rc-text"><?= $commentText; ?></div>
+                            <a class="rc-source" href="<?php XPro::esc($commentQuoteLink); ?>">
+                                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 8V20.9932C21 21.5501 20.5552 22 20.0066 22H3.9934C3.44495 22 3 21.556 3 21.0082V2.9918C3 2.45531 3.4487 2 4.00221 2H14.9968L21 8ZM19 9H14V4H5V20H19V9ZM8 7H11V9H8V7ZM8 11H16V13H8V11ZM8 15H16V17H8V15Z"></path></svg>
+                                <span class="rc-source-text"><?php XPro::esc($commentTitle); ?></span>
+                            </a>
                         </div>
                     </article>
                 <?php } ?>
-            <?php } else { ?>
-                <p class="comment-item-text">暂无评论</p>
+            <?php } ?>
+            <?php if ($recentShown === 0) { ?>
+                <p class="rc-empty">暂无评论</p>
             <?php } ?>
         </div>
     </section>
@@ -201,15 +233,22 @@ $renderBasePost = static function ($post, int $index, string $heatLabel = '热�
     <?php } ?>
 
     <!-- 热门标签 -->
-    <section class="side-section" aria-label="热门标签">
+    <section class="side-section tags" aria-label="热门标签">
         <div class="side-section-header">
             <h2 class="side-section-title">热门标签</h2>
         </div>
         <div class="side-section-body">
             <?php if ($tags->have()) { ?>
-                <div class="tag-flow">
+                <div class="tag-cloud">
+                    <?php $tagIndex = 0; ?>
                     <?php while ($tags->next()) { ?>
-                        <a href="<?php XPro::esc((string) $tags->permalink); ?>" class="tag-pill"><?php XPro::esc((string) $tags->name); ?></a>
+                        <?php $tagIndex++; ?>
+                        <?php $tagIsHot = $tagIndex <= 2; ?>
+                        <a href="<?php XPro::esc((string) $tags->permalink); ?>" class="tag-cloud-item<?= $tagIsHot ? ' is-hot' : ''; ?>">
+                            <span class="tag-cloud-hash">#</span>
+                            <span class="tag-cloud-name"><?php XPro::esc((string) $tags->name); ?></span>
+                            <span class="tag-cloud-count"><?= (int) $tags->count; ?></span>
+                        </a>
                     <?php } ?>
                 </div>
             <?php } else { ?>

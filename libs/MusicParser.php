@@ -24,14 +24,14 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  */
 class MusicConfig
 {
-    /** @var string 缓存目录路径 */
-    public const CACHE_DIR = __DIR__ . '/cache/';
+    /** @var string 音乐缓存目录路径（缓存数据与下载的音频统一存放于此） */
+    public const CACHE_DIR = __DIR__ . '/cache/music/';
     /** @var int 缓存有效期（秒） */
     public const CACHE_TTL = 600;
     /** @var int 过期缓存清理间隔（秒） */
     public const CACHE_CLEAN_INTERVAL = 3600;
     /** @var string 异步下载队列目录 */
-    public const QUEUE_DIR = __DIR__ . '/cache/queue/';
+    public const QUEUE_DIR = __DIR__ . '/cache/music/queue/';
     /** @var int 每次请求结束后最多处理的队列任务数 */
     public const ASYNC_BATCH_SIZE = 3;
 
@@ -54,8 +54,8 @@ class MusicConfig
         if (defined('MUSIC_DOWNLOAD_DIR')) {
             return rtrim(MUSIC_DOWNLOAD_DIR, '/\\') . '/';
         }
-        // 音频放在 libs/cache/music/，与 downloadUrl() 输出的 URL 前缀保持一致
-        return self::CACHE_DIR . 'music/';
+        // 缓存数据与下载的音频统一放在 libs/cache/music/，与 downloadUrl() 输出的 URL 前缀保持一致
+        return self::CACHE_DIR;
     }
 
     public static function downloadUrl(): string
@@ -89,7 +89,7 @@ class FileCache
     public function __construct()
     {
         if (!is_dir(MusicConfig::CACHE_DIR)) {
-            mkdir(MusicConfig::CACHE_DIR, 0755, true);
+            @mkdir(MusicConfig::CACHE_DIR, 0755, true);
         }
         $this->maybeCleanup();
     }
@@ -135,16 +135,43 @@ class FileCache
     }
 
     /**
-     * 清理所有过期的 JSON 缓存文件
+     * 列出音乐缓存文件
      *
-     * 只匹配 CACHE_DIR 下的 *.json，不会触碰 cache/music/ 下的音频文件
+     * 音乐缓存文件为 32 位 md5 命名的 .json 且没有同名 .meta 伴随文件；
+     * 不会触碰同目录下的音频文件、queue/ 队列数据以及带 .meta 的卡片缓存
+     *
+     * @return array<int, string>
+     */
+    private function musicCacheFiles(): array
+    {
+        $files = glob(MusicConfig::CACHE_DIR . '*.json');
+        if (!is_array($files) || empty($files)) {
+            return [];
+        }
+        $result = [];
+        foreach ($files as $file) {
+            if (!preg_match('/^[0-9a-f]{32}\.json$/', basename($file))) {
+                continue;
+            }
+            if (is_file(substr($file, 0, -5) . '.meta')) {
+                continue;
+            }
+            $result[] = $file;
+        }
+        return $result;
+    }
+
+    /**
+     * 清理所有过期的音乐 JSON 缓存文件
+     *
+     * 只处理音乐缓存，不会触碰 cache/music/ 下的音频文件及热搜等其它数据文件
      *
      * @return int 被删除的文件数
      */
     public function cleanupExpired(): int
     {
-        $files = glob(MusicConfig::CACHE_DIR . '*.json');
-        if (!is_array($files) || empty($files)) {
+        $files = $this->musicCacheFiles();
+        if (empty($files)) {
             return 0;
         }
         $now = time();
@@ -160,14 +187,14 @@ class FileCache
     }
 
     /**
-     * 清空全部 JSON 缓存（不含音乐文件）
+     * 清空全部音乐 JSON 缓存（不含音频文件与其它数据文件）
      *
      * @return int 被删除的文件数
      */
     public function clearAll(): int
     {
-        $files = glob(MusicConfig::CACHE_DIR . '*.json');
-        if (!is_array($files)) {
+        $files = $this->musicCacheFiles();
+        if (empty($files)) {
             return 0;
         }
         $count = 0;

@@ -15,6 +15,7 @@ $thumbCfg   = ThumbnailHelper::getCardImageConfig($this);
 $meta_image = $thumbCfg['displayImages'][0] ?? $themeUrl.'/assets/images/favicon180.ico';
 $favicon    = !empty($this->options->favicon) ? $this->options->favicon : $themeUrl.'/assets/images/favicon180.ico';
 $seo        = new SeoHelper($this);
+$appearanceEnabled = (string) ($this->options->appearanceSettings ?? '0') === '1';
 ?>
 <!DOCTYPE HTML>
 <html lang="zh-CN" data-theme="light" theme-color="<?php $this->options->themecolor(); ?>" data-layout="<?php $this->options->themelayout(); ?>">
@@ -71,17 +72,27 @@ $seo        = new SeoHelper($this);
             var t = localStorage.getItem('theme');
             if (t === 'dark' || t === 'light') {
                 document.documentElement.setAttribute('data-theme', t);
-                return;
-            }
-            if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
                 document.documentElement.setAttribute('data-theme', 'dark');
             }
+            <?php if ($appearanceEnabled) { ?>
+            try {
+                var c = localStorage.getItem('xpro_site_color');
+                if (c && ['blue', 'pink', 'green', 'purple', 'orange', 'yellow'].indexOf(c) !== -1) {
+                    document.documentElement.setAttribute('theme-color', c);
+                }
+                var l = localStorage.getItem('xpro_site_layout');
+                if (l && ['boxed', 'boxed-float', 'full'].indexOf(l) !== -1) {
+                    document.documentElement.setAttribute('data-layout', l);
+                }
+            } catch (e) {}
+            <?php } ?>
         })();
     </script>
 
     <!-- ==================== 静态资源 ==================== -->
     <link href="<?php $this->options->themeUrl('assets/css/fancybox.css'); ?>" rel="stylesheet">
-    <link href="<?php $this->options->themeUrl('assets/css/style.css'); ?>?v=<?php echo filemtime(__DIR__ . '/assets/css/style.css'); ?>" rel="stylesheet">
+    <link href="<?php $this->options->themeUrl('assets/css/style.min.css'); ?>?v=<?php echo filemtime(__DIR__ . '/assets/css/style.css'); ?>" rel="stylesheet">
 
     <!-- ==================== head 函数 ==================== -->
     <?php $this->head(); ?>
@@ -97,8 +108,8 @@ $seo        = new SeoHelper($this);
 <header class="site-header">
     <div class="brand-inline">
         <a href="<?php $this->options->rootUrl(); ?>" title="<?php $this->options->title(); ?>">
-            <img src="<?php $this->options->logoUrl(); ?>" alt="<?php $this->options->title(); ?>" class="light-logo">
-            <img src="<?php $this->options->logoDarkUrl(); ?>" alt="<?php $this->options->title(); ?>" class="dark-logo">
+            <img src="<?php $this->options->logoUrl(); ?>" alt="<?php $this->options->title(); ?>" class="light-logo" fetchpriority=high width="auto" height="auto">
+            <img src="<?php $this->options->logoDarkUrl(); ?>" alt="<?php $this->options->title(); ?>" class="dark-logo" fetchpriority=high width="auto" height="auto">
         </a>
     </div>
     <div class="header-actions">

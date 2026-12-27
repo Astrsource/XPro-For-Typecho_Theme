@@ -28,7 +28,7 @@ if (!preg_match('/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/', $repo)) {
     exit;
 }
 
-$cacheDir  = __DIR__ . '/cache/';
+$cacheDir  = __DIR__ . '/cache/github/';
 $cacheTime = 3600000;
 
 $readCache = function (string $key) use ($cacheDir, $cacheTime): ?array {
@@ -37,11 +37,11 @@ $readCache = function (string $key) use ($cacheDir, $cacheTime): ?array {
     if (!is_file($cacheFile) || !is_file($cacheMeta)) {
         return null;
     }
-    $meta = json_decode(file_get_contents($cacheMeta), true);
+    $meta = json_decode((string) @file_get_contents($cacheMeta), true);
     if (($meta['expires_at'] ?? 0) <= time()) {
         return null;
     }
-    $data = json_decode(file_get_contents($cacheFile), true);
+    $data = json_decode((string) @file_get_contents($cacheFile), true);
     return is_array($data) ? $data : null;
 };
 
@@ -61,8 +61,8 @@ $writeCache = function (string $key, array $data) use ($cacheDir, $cacheTime): v
     }
     $cacheFile = $cacheDir . md5($key) . '.json';
     $cacheMeta = $cacheDir . md5($key) . '.meta';
-    file_put_contents($cacheFile, json_encode($data, JSON_UNESCAPED_UNICODE));
-    file_put_contents($cacheMeta, json_encode([
+    @file_put_contents($cacheFile, json_encode($data, JSON_UNESCAPED_UNICODE));
+    @file_put_contents($cacheMeta, json_encode([
         'created_at' => time(),
         'expires_at' => time() + $cacheTime,
     ], JSON_UNESCAPED_UNICODE));

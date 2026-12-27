@@ -55,7 +55,7 @@ if ($aid && $aid <= 0) {
 
 /* ========== 缓存目录 ========== */
 
-$cacheDir = __DIR__ . '/cache/';
+$cacheDir = __DIR__ . '/cache/bilibili/';
 if (!is_dir($cacheDir)) {
     @mkdir($cacheDir, 0755, true);
 }
@@ -109,7 +109,6 @@ function biliHttpGet(string $url, string $cookie = '', ?string $cookieJar = null
     $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $errno    = curl_errno($ch);
     $error    = curl_error($ch);
-    curl_close($ch);
 
     if ($body === false || $errno !== 0) {
         error_log("BiliBili cURL Error ({$errno}): {$error} URL: {$url}");

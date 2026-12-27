@@ -42,27 +42,33 @@ class ContentFilter
             function ($m) { $title = $m[2] !== '' ? $m[2] : $m[3]; return '<img' . $m[1] . 'alt="' . $title . '" title="' . $title . '"'; },
             $html
         );
-        $html = self::handleShortcodes($html);
+        $html = self::handleShortcodes($html, $widget);
         $html = self::addHeadingIds($html);
+        $html = self::renderToc($html, $widget);
         $html = self::wrapTables($html);
         $html = self::wrapImages($html);
+        $html = ExternalLink::processContentLinks($html);
         return $html;
     }
 
-    private static function handleShortcodes($html)
+    private static function handleShortcodes($html, $widget = null)
     {
         // 记录本次调用前的保护条目数：恢复时只处理本次插入的条目，
         // 避免 [post]/[page] 等短代码触发嵌套解析（静态数组跨调用共享）时误清外层占位符
         $protectedStart = count(self::$protectedCode);
 
-        $html = self::parseCodeBlock($html); $html = self::parseInlineCode($html); $html = self::parseButton($html);
+        $html = self::parseCodeBlock($html); $html = self::parseInlineCode($html); $html = self::parseReply($html, $widget); $html = self::parseButton($html);
         $html = self::parseProgress($html); $html = self::parseDownload($html);
         $html = self::parseGallery($html); $html = self::parseGithub($html);
         $html = self::parseBilibili($html);
         $html = self::parseMusic($html);
+        $html = self::parseVideo($html);
+        $html = self::parseLivePhoto($html);
         $html = self::parsePostCard($html); $html = self::parsePageCard($html);
         $html = self::parseTabs($html); $html = self::parseCollapse($html);
         $html = self::parseTimeline($html); $html = self::parseAlert($html);
+        $html = self::parseToc($html);
+        $html = self::parseOwo($html);
         // 恢复本次调用插入的代码块/行内代码占位符（其中的短代码不应被解析）
         if (count(self::$protectedCode) > $protectedStart) {
             // 倒序恢复：占位符可能嵌套（行内代码包裹代码块），外层后插入需先恢复
@@ -103,6 +109,34 @@ class ContentFilter
             self::$protectedCode[$codeId] = $matches[2];
             return '<code' . $matches[1] . '><!--' . $codeId . '--></code>';
         }, $html);
+    }
+
+    /** [reply] 回复可见：未满足条件时输出锁定占位，满足条件时输出正常内容 */
+    private static function parseReply(string $html, $widget): string
+    {
+        if (stripos($html, '[reply') === false) {
+            return $html;
+        }
+        $guard = 100;
+        while ($guard-- > 0 && preg_match('#(<p>)?\[reply\b([^\]]*)\](<br\s*/?>)?([\s\S]*?)(<br\s*/?>)?\[\/reply\](<\/p>)?#i', $html, $matches)) {
+            $inner = self::trimBr($matches[4]);
+            // 短代码独占多段内容时，内部会残留外层段落的 </p><p>，清理后保持 DOM 配对
+            if (!empty($matches[1]) && !empty($matches[6])) {
+                $inner = preg_replace('#</p>#i', '', $inner, 1) ?? $inner;
+                $lastP = strripos($inner, '<p>');
+                if ($lastP !== false) {
+                    $inner = substr($inner, 0, $lastP) . substr($inner, $lastP + 3);
+                }
+                $inner = trim($inner);
+            }
+            if (ReplyVisible::isLockedForContext($widget)) {
+                $replacement = ReplyVisible::renderLocked($widget);
+            } else {
+                $replacement = '<div class="reply-visible" data-reply-visible>' . $inner . '</div>';
+            }
+            $html = self::replaceOnce($html, $matches[0], self::keepParagraph($matches, 1, 6, $replacement));
+        }
+        return $html;
     }
 
     /** [abutton]/[button] 短代码 */
@@ -226,6 +260,114 @@ class ContentFilter
         return $html;
     }
 
+    /** [toc] 文章目录：仅输出占位，待标题 ID 生成后由 renderToc 填充 */
+    private static function parseToc(string $html): string
+    {
+        if (stripos($html, '[toc]') === false) {
+            return $html;
+        }
+        return preg_replace_callback('#(<p>)?\s*\[toc\]\s*(</p>)?#i', function ($matches) {
+            return self::keepParagraph($matches, 1, 2, '<div class="post-toc-mount" data-xpro-toc-mount></div>');
+        }, $html);
+    }
+
+    /** 将 [toc] 占位渲染为默认折叠的目录树 */
+    private static function renderToc(string $html, $widget = null): string
+    {
+        $marker = '<div class="post-toc-mount" data-xpro-toc-mount></div>';
+        if (strpos($html, $marker) === false) {
+            return $html;
+        }
+        $isSingle = true;
+        if (is_object($widget) && method_exists($widget, 'is')) {
+            $isSingle = (bool) $widget->is('single') || (bool) $widget->is('post') || (bool) $widget->is('page');
+        }
+        if (!$isSingle) {
+            return str_replace($marker, '', $html);
+        }
+
+        $headings = [];
+        $scanHtml = preg_replace('#<ol class="timeline">.*?</ol>#is', '', $html) ?? $html;
+        $scanHtml = str_replace($marker, '', $scanHtml);
+        if (preg_match_all('/<h([1-6])([^>]*)>(.*?)<\/h\1>/is', $scanHtml, $headingMatches, PREG_SET_ORDER)) {
+            foreach ($headingMatches as $heading) {
+                if (preg_match('/\b(?:bili-card-title|timeline-title)\b/', $heading[2])) {
+                    continue;
+                }
+                $text = trim(strip_tags($heading[3]));
+                if ($text === '') {
+                    continue;
+                }
+                if (preg_match('/\bid\s*=\s*["\']([^"\']+)["\']/i', $heading[2], $idMatch)) {
+                    $id = $idMatch[1];
+                } else {
+                    $id = self::slugify($text);
+                }
+                if ($id === '') {
+                    continue;
+                }
+                /* 目录最多三级：h1/h2 为第一级，h3 为第二级，h4~h6 统一归为最后一级 */
+                $level = (int) $heading[1];
+                $level = $level <= 2 ? 2 : min($level, 4);
+                $headings[] = ['level' => $level, 'id' => $id, 'text' => $text];
+            }
+        }
+        if (empty($headings)) {
+            return str_replace($marker, '', $html);
+        }
+
+        $root = new \stdClass();
+        $root->level = 0;
+        $root->children = [];
+        $stack = [$root];
+        foreach ($headings as $heading) {
+            while (count($stack) > 1 && end($stack)->level >= $heading['level']) {
+                array_pop($stack);
+            }
+            $node = new \stdClass();
+            $node->level = $heading['level'];
+            $node->id = $heading['id'];
+            $node->text = $heading['text'];
+            $node->children = [];
+            $parent = end($stack);
+            $parent->children[] = $node;
+            $stack[] = $node;
+        }
+
+        $renderList = null;
+        $renderList = static function (array $nodes) use (&$renderList): string {
+            $out = '<ol class="post-toc-list">';
+            foreach ($nodes as $node) {
+                $out .= '<li class="post-toc-item post-toc-level-' . (int) $node->level . '">';
+                $out .= '<a class="post-toc-link" href="#' . htmlspecialchars($node->id, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($node->text, ENT_QUOTES, 'UTF-8') . '</a>';
+                if (!empty($node->children)) {
+                    $out .= $renderList($node->children);
+                }
+                $out .= '</li>';
+            }
+            return $out . '</ol>';
+        };
+
+        $tocHtml = '<details class="post-toc" data-post-toc>'
+            . '<summary class="post-toc-head">'
+            . '<span class="post-toc-title"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H21V6H8V4ZM4.5 6.5C3.67157 6.5 3 5.82843 3 5C3 4.17157 3.67157 3.5 4.5 3.5C5.32843 3.5 6 4.17157 6 5C6 5.82843 5.32843 6.5 4.5 6.5ZM4.5 13.5C3.67157 13.5 3 12.8284 3 12C3 11.1716 3.67157 10.5 4.5 10.5C5.32843 10.5 6 11.1716 6 12C6 12.8284 5.32843 13.5 4.5 13.5ZM4.5 20.5C3.67157 20.5 3 19.8284 3 19C3 18.1716 3.67157 17.5 4.5 17.5C5.32843 17.5 6 18.1716 6 19C6 19.8284 5.32843 20.5 4.5 20.5ZM8 11H21V13H8V11ZM8 18H21V20H8V18Z"></path></svg>文章目录</span>'
+            . '<span class="post-toc-toggle" aria-hidden="true"><span class="post-toc-toggle-show">[显示]</span><span class="post-toc-toggle-hide">[收起]</span></span>'
+            . '</summary>'
+            . '<nav class="post-toc-body" aria-label="文章目录">' . $renderList($root->children) . '</nav>'
+            . '</details>';
+
+        return str_replace($marker, $tocHtml, $html);
+    }
+
+    /** owo 表情短代码：::(系列:名称) 输出内联表情图片，不参与图片灯箱 */
+    private static function parseOwo(string $html): string
+    {
+        if (strpos($html, '::(') === false) {
+            return $html;
+        }
+        return AjaxComment::parseOwoShortcodes($html, 'comment-owo no-fancybox');
+    }
+
     /** [progress] 进度条 */
     private static function parseProgress(string $html): string
     {
@@ -237,7 +379,75 @@ class ContentFilter
         }, $html);
     }
 
-    /** [gallery] 图片网格/相册 */
+    /** Live Photo 音量按钮图标（有声 / 静音） */
+    private const LIVEPHOTO_VOLUME_ON_ICON = '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>';
+    private const LIVEPHOTO_VOLUME_OFF_ICON = '<path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>';
+    /** Live Photo 徽章图标（与 Apple LivePhotosKit 原生徽章保持一致：点状圆环 + 播放三角 + 播放进度环） */
+    private const LIVEPHOTO_BADGE_ICON = '<span class="livephoto-badge-icon" aria-hidden="true"><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="livephoto-badge-track" cx="10" cy="10" r="8.5"/><circle class="livephoto-badge-progress" cx="10" cy="10" r="8.5" pathLength="100" transform="rotate(-90 10 10)"/><path class="livephoto-badge-play" d="M8.1 6.3L14.1 10L8.1 13.7Z"/></svg></span>';
+
+    /** [livephoto] Live Photo 短代码（Apple Live Photo / Android Motion Photo） */
+    private static function parseLivePhoto(string $html): string
+    {
+        if (stripos($html, '[livephoto') === false) {
+            return $html;
+        }
+        return preg_replace_callback('#(<p>)?\[livephoto\b([^\]]*)\](?:\[/livephoto\])?(</p>)?#i', function ($matches) {
+            $attrs = self::parseAttributes($matches[2]);
+            $item = self::buildLivePhotoHtml($attrs);
+            if ($item === '') {
+                return $matches[0];
+            }
+            return self::keepParagraph($matches, 1, 3, $item);
+        }, $html);
+    }
+
+    /**
+     * 构建单个 Live Photo 容器 HTML
+     * - 同时提供 photo 与 video：Apple Live Photo，由 LivePhotosKit 增强为播放器
+     * - 仅提供 photo：Android Motion Photo，由前端从图片字节中提取内嵌视频播放
+     */
+    private static function buildLivePhotoHtml(array $attrs): string
+    {
+        $decode = static function (string $value): string {
+            return trim(html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        };
+        $photo = $decode((string) ($attrs['photo'] ?? ($attrs['src'] ?? '')));
+        if ($photo === '') {
+            return '';
+        }
+        $video = $decode((string) ($attrs['video'] ?? ''));
+        $ratio = $decode((string) ($attrs['ratio'] ?? ($attrs['ar'] ?? '')));
+        $ratioCss = '';
+        if ($ratio !== '' && preg_match('#^\s*(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)\s*$#', $ratio, $ratioMatch)) {
+            $ratioCss = $ratioMatch[1] . ' / ' . $ratioMatch[2];
+        }
+        $alt = $decode((string) ($attrs['alt'] ?? ''));
+        if ($alt === '') {
+            $alt = 'Live Photo';
+        }
+        $photoEsc = htmlspecialchars($photo, ENT_QUOTES, 'UTF-8');
+        $altEsc = htmlspecialchars($alt, ENT_QUOTES, 'UTF-8');
+        if ($video !== '') {
+            $videoEsc = htmlspecialchars($video, ENT_QUOTES, 'UTF-8');
+            $ratioStyle = ' style="aspect-ratio:' . ($ratioCss !== '' ? $ratioCss : '4 / 3') . ';"';
+            return '<div class="livephoto-player"' . $ratioStyle . ' data-live-photo data-livephoto-type="apple" data-photo-src="' . $photoEsc . '" data-video-src="' . $videoEsc . '" data-caption="' . $altEsc . '">'
+                . '<img class="livephoto-fallback no-fancybox" src="' . $photoEsc . '" alt="' . $altEsc . '" loading="lazy">'
+                . '</div>';
+        }
+        $ratioStyle = $ratioCss !== '' ? ' style="aspect-ratio:' . $ratioCss . ';"' : '';
+        $lockedClass = $ratioCss !== '' ? ' has-ratio' : '';
+        return '<div class="livephoto-motion' . $lockedClass . '" data-live-photo-motion data-livephoto-type="motion" data-src="' . $photoEsc . '" data-caption="' . $altEsc . '"' . $ratioStyle . '>'
+            . '<img class="livephoto-photo no-fancybox" src="' . $photoEsc . '" alt="' . $altEsc . '" loading="lazy">'
+            . '<video class="livephoto-video no-fancybox" muted playsinline preload="none"></video>'
+            . '<span class="livephoto-tools">'
+            . '<span class="livephoto-badge" aria-hidden="true">' . self::LIVEPHOTO_BADGE_ICON . '<span class="livephoto-badge-text">LIVE</span></span>'
+            . '<button type="button" class="livephoto-mute is-muted" aria-label="切换声音" aria-pressed="true" title="切换声音">'
+            . '<svg class="icon icon-volume-on" aria-hidden="true" viewBox="0 0 24 24">' . self::LIVEPHOTO_VOLUME_ON_ICON . '</svg>'
+            . '<svg class="icon icon-volume-off" aria-hidden="true" viewBox="0 0 24 24">' . self::LIVEPHOTO_VOLUME_OFF_ICON . '</svg>'
+            . '</button></span></div>';
+    }
+
+    /** [gallery] 图片网格/相册（支持内嵌 [livephoto] 短代码） */
     private static function parseGallery(string $html): string
     {
         return preg_replace_callback('#(<p>)?\[gallery\b([^\]]*)\](<br\s*/?>)?([\s\S]*?)(<br\s*/?>)?\[\/gallery\](<\/p>)?#i', function ($matches) {
@@ -248,17 +458,44 @@ class ContentFilter
             $arStyle = '';
             if (isset($attrs['ar']) && preg_match('#^\s*(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)\s*$#', (string) $attrs['ar'], $arM))
                 $arStyle = ' style="aspect-ratio:' . $arM[1] . ' / ' . $arM[2] . ';"';
-            preg_match_all('/<img\b[^>]*\bsrc=["\']([^"\']+)["\']/i', $content, $srcMatches);
-            preg_match_all('/<img\b[^>]*\balt=["\']([^"\']*)["\']/i', $content, $altMatches);
-            preg_match_all('/<img\b[^>]*\btitle=["\']([^"\']*)["\']/i', $content, $titleMatches);
-            $total = count($srcMatches[1]); if ($total === 0) return '';
             $images = [];
-            for ($i = 0; $i < $total; $i++) {
-                $alt = $altMatches[1][$i] ?? ''; if ($alt === '') $alt = $titleMatches[1][$i] ?? '';
-                $images[] = ['src' => $srcMatches[1][$i], 'alt' => $alt];
+            // 按出现顺序收集图片与 Live Photo 短代码，使二者在同一网格/相册中混排
+            if (preg_match_all('#\[livephoto\b([^\]]*)\](?:\[/livephoto\])?|<img\b[^>]*>#i', $content, $tokens, PREG_SET_ORDER)) {
+                foreach ($tokens as $token) {
+                    $raw = $token[0];
+                    if (stripos($raw, '[livephoto') === 0) {
+                        $itemAttrs = self::parseAttributes($token[1] ?? '');
+                        $itemHtml = self::buildLivePhotoHtml($itemAttrs);
+                        if ($itemHtml === '') {
+                            continue;
+                        }
+                        $images[] = ['type' => 'live', 'html' => $itemHtml, 'src' => '', 'alt' => ''];
+                        continue;
+                    }
+                    if (!preg_match('/\bsrc=["\']([^"\']+)["\']/i', $raw, $srcMatch)) {
+                        continue;
+                    }
+                    $alt = '';
+                    if (preg_match('/\balt=["\']([^"\']*)["\']/i', $raw, $altMatch)) {
+                        $alt = $altMatch[1];
+                    }
+                    if ($alt === '' && preg_match('/\btitle=["\']([^"\']*)["\']/i', $raw, $titleMatch)) {
+                        $alt = $titleMatch[1];
+                    }
+                    $images[] = ['type' => 'image', 'src' => $srcMatch[1], 'alt' => $alt];
+                }
             }
+            $total = count($images); if ($total === 0) return '';
             $isAlbum = ($visible !== null && $visible > 0 && $visible < $total); $items = []; $remaining = $isAlbum ? ($total - $visible) : 0;
             foreach ($images as $i => $img) {
+                $isOverlay = $isAlbum && $i === $visible - 1;
+                $isHidden = $isAlbum && $i >= $visible;
+                if ($img['type'] === 'live') {
+                    $cls = 'gallery-live' . ($isOverlay ? ' is-overlay' : '') . ($isHidden ? ' is-hidden' : '');
+                    $liveAttrs = $isOverlay ? ' data-count="+' . $remaining . '" aria-label="共 ' . $total . ' 张图片，点击查看全部"' : ($isHidden ? ' aria-hidden="true"' : '');
+                    $items[] = '<div class="' . $cls . '"' . $liveAttrs . $arStyle . '>' . $img['html'] . '</div>';
+                    continue;
+                }
                 $escUrl = htmlspecialchars($img['src'], ENT_QUOTES, 'UTF-8');
                 $caption = $img['alt'] !== '' ? $img['alt'] : ('图片 ' . ($i + 1));
                 $escCap = htmlspecialchars($caption, ENT_QUOTES, 'UTF-8'); $extraAttrs = '';
@@ -311,7 +548,7 @@ class ContentFilter
     /** 读取 GitHub 缓存 */
     private static function getGithubCache(string $repo): ?array
     {
-        $cacheDir = __DIR__ . '/cache'; $key = 'github_repo_' . $repo;
+        $cacheDir = __DIR__ . '/cache/github'; $key = 'github_repo_' . $repo;
         $file = $cacheDir . '/' . md5($key) . '.json'; $metaFile = $cacheDir . '/' . md5($key) . '.meta';
         if (!is_dir($cacheDir) || !is_file($file) || !is_file($metaFile)) return null;
         $meta = json_decode(file_get_contents($metaFile), true);
@@ -392,7 +629,7 @@ class ContentFilter
     /** B站缓存 */
     private static function getBiliCache(string $cacheKey): ?array
     {
-        $cacheDir = __DIR__ . '/cache';
+        $cacheDir = __DIR__ . '/cache/bilibili';
         $file = $cacheDir . '/' . md5($cacheKey) . '.json'; $metaFile = $cacheDir . '/' . md5($cacheKey) . '.meta';
         if (!is_dir($cacheDir) || !is_file($file) || !is_file($metaFile)) return null;
         $meta = json_decode(file_get_contents($metaFile), true);
@@ -617,7 +854,7 @@ class ContentFilter
             . '<span class="music-card-time music-card-duration">0:00</span>'
             . '</div>'
             . '</div>'
-            . '<audio preload="metadata" crossorigin="anonymous"></audio>'
+            . '<audio preload="none" crossorigin="anonymous"></audio>'
             . '</div>';
     }
 
@@ -648,21 +885,292 @@ class ContentFilter
         return self::$musicUrlCache['site'];
     }
 
-    /** 封面缺省图（主题 noscreen.png） */
+    /** 封面缺省图（默认占位图，未配置时使用主题 noscreen.png） */
     private static function musicFallbackPic(): string
     {
-        if (!array_key_exists('theme', self::$musicUrlCache)) {
-            $theme = '';
-            try {
-                $options = \Typecho\Widget::widget('Widget_Options');
-                $theme = (string) ($options->themeUrl ?? '');
-            } catch (\Throwable $e) {
-                $theme = '';
+        return XPro::defaultPlaceholder();
+    }
+
+    /** 视频卡片图标 */
+    private const VIDEO_ICON = '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"></path></svg>';
+
+    /** [video] H5 / iframe 视频卡片（多集、线路切换，资源按需加载，不自动播放） */
+    private static function parseVideo(string $html): string
+    {
+        // 单标签写法：[video title="..." src="..." poster="..."]（先处理，避免与后续块的 [/video] 跨段落误匹配）
+        $html = preg_replace_callback(
+            '#(<p>)?\[video\b([^\]]*)\](<\/p>)?#i',
+            function ($matches) {
+                if (strpos($matches[2], '=') === false) {
+                    return $matches[0];
+                }
+                $attrs = self::parseAttributes($matches[2]);
+                if (trim($attrs['src'] ?? ($attrs['url'] ?? '')) === '') {
+                    return $matches[0];
+                }
+                return self::keepParagraph($matches, 1, 3, self::buildVideoCard($attrs, ''));
+            },
+            $html
+        );
+
+        // 块级写法：[video ...]...[/video]，内部可嵌套 [route] 与 [episode]
+        return preg_replace_callback(
+            '#(<p>)?\[video\b([^\]]*)\](<br\s*/?>)?([\s\S]*?)(<br\s*/?>)?\[\/video\](<\/p>)?#i',
+            function ($matches) {
+                $attrs = self::parseAttributes($matches[2]);
+                $inner = self::trimBr($matches[4]);
+                $card = self::buildVideoCard($attrs, $inner);
+                return $card !== '' ? self::keepParagraph($matches, 1, 6, $card) : $matches[0];
+            },
+            $html
+        );
+    }
+
+    /** 解析线路内的 [episode] 列表（自闭合写法） */
+    private static function parseVideoEpisodes(string $inner): array
+    {
+        $episodes = [];
+        // [episode label="..." src="..." poster="..."]（自闭合，避免被 Markdown 当作引用链接吞掉括号）
+        if (preg_match_all('#\[episode\b([^\]]*)\](?!\[/episode\])#i', $inner, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $match) {
+                $ep = self::parseVideoEpisodeAttrs($match[1]);
+                if ($ep !== null) {
+                    $episodes[] = $ep;
+                }
             }
-            self::$musicUrlCache['theme'] = $theme;
         }
-        $theme = self::$musicUrlCache['theme'];
-        return $theme !== '' ? rtrim($theme, '/') . '/assets/images/noscreen.png' : '';
+        return $episodes;
+    }
+
+    /** 解析单集属性 */
+    private static function parseVideoEpisodeAttrs(string $attrStr): ?array
+    {
+        $attrs = self::parseAttributes($attrStr);
+        $decode = static function (string $value): string {
+            return trim(html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        };
+        $src = $decode($attrs['src'] ?? ($attrs['url'] ?? ''));
+        if ($src === '') {
+            return null;
+        }
+        return [
+            'label'  => $decode($attrs['label'] ?? ''),
+            'src'    => $src,
+            'poster' => $decode($attrs['poster'] ?? ''),
+        ];
+    }
+
+    /** 识别视频链接平台（哔哩哔哩 / YouTube） */
+    private static function detectVideoProvider(string $url): ?string
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return null;
+        }
+        if (preg_match('#^(?:BV[0-9A-Za-z]{10}|av\d+)$#i', $url)) {
+            return 'bilibili';
+        }
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $host = (string) preg_replace('#^(?:www|m)\.#', '', $host);
+        if ($host === 'bilibili.com' || $host === 'player.bilibili.com') {
+            return 'bilibili';
+        }
+        if ($host === 'youtu.be' || $host === 'youtube.com' || $host === 'youtube-nocookie.com') {
+            return 'youtube';
+        }
+        return null;
+    }
+
+    /** 构建视频卡片 HTML */
+    private static function buildVideoCard(array $attrs, string $inner): string
+    {
+        $decode = static function (string $value): string {
+            return trim(html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        };
+
+        $routes = [];
+        if (preg_match_all('#\[route\b([^\]]*)\]([\s\S]*?)\[/route\]#i', $inner, $routeMatches, PREG_SET_ORDER)) {
+            foreach ($routeMatches as $idx => $routeMatch) {
+                $routeAttrs = self::parseAttributes($routeMatch[1]);
+                $label = $decode($routeAttrs['label'] ?? '');
+                if ($label === '') {
+                    $label = '线路 ' . ($idx + 1);
+                }
+                $episodes = self::parseVideoEpisodes($routeMatch[2]);
+                if (!empty($episodes)) {
+                    $routes[] = ['label' => $label, 'episodes' => $episodes];
+                }
+            }
+        } else {
+            $episodes = self::parseVideoEpisodes($inner);
+            if (!empty($episodes)) {
+                $routes[] = ['label' => '', 'episodes' => $episodes];
+            }
+        }
+
+        $defaultPoster = $decode($attrs['poster'] ?? '');
+        $title = $decode($attrs['title'] ?? '');
+        if ($title === '') {
+            $title = '视频';
+        }
+
+        if (empty($routes)) {
+            $singleSrc = $decode($attrs['src'] ?? ($attrs['url'] ?? ''));
+            if ($singleSrc === '') {
+                return '';
+            }
+            $singleLabel = $decode($attrs['label'] ?? '');
+            $routes[] = ['label' => '', 'episodes' => [[
+                'label'  => $singleLabel !== '' ? $singleLabel : '第 1 集',
+                'src'    => $singleSrc,
+                'poster' => $defaultPoster,
+            ]]];
+        }
+
+        $routeCount = count($routes);
+        $episodeCount = 0;
+        foreach ($routes as $route) {
+            $episodeCount = max($episodeCount, count($route['episodes']));
+        }
+        if ($episodeCount === 0) {
+            return '';
+        }
+
+        // 按地址识别卡片类型：纯平台 iframe / 纯 H5 / 混合合集（本地、平台、直链混合）
+        $hasPlatform = false;
+        $hasH5 = false;
+        $hasHls = false;
+        $firstUrl = '';
+        foreach ($routes as $route) {
+            foreach ($route['episodes'] as $ep) {
+                if ($firstUrl === '') {
+                    $firstUrl = $ep['src'];
+                }
+                if (self::detectVideoProvider($ep['src']) !== null) {
+                    $hasPlatform = true;
+                } else {
+                    $hasH5 = true;
+                    if (preg_match('#\.m3u8(?:[?\#]|$)#i', $ep['src'])) {
+                        $hasHls = true;
+                    }
+                }
+            }
+        }
+        $isMixed = $hasPlatform && $hasH5;
+        $isIframe = $hasPlatform && !$hasH5;
+        $firstProvider = self::detectVideoProvider($firstUrl);
+        $badge = $firstProvider === 'bilibili' ? '哔哩哔哩' : ($firstProvider === 'youtube' ? 'YouTube' : '视频');
+
+        // 初始集与初始封面（取第一条有集的线路）
+        $initialSrc = '';
+        $initialPoster = '';
+        foreach ($routes as $route) {
+            if (!empty($route['episodes'])) {
+                $initialSrc = $route['episodes'][0]['src'];
+                $initialPoster = $route['episodes'][0]['poster'] !== '' ? $route['episodes'][0]['poster'] : $defaultPoster;
+                break;
+            }
+        }
+        $initialIsIframe = self::detectVideoProvider($initialSrc) !== null;
+
+        $hasRoutes = $routeCount > 1;
+        $optionsHtml = '';
+        if ($hasRoutes || $episodeCount > 1) {
+            $rows = '';
+            if ($hasRoutes) {
+                $pills = '';
+                foreach ($routes as $rIdx => $route) {
+                    $active = $rIdx === 0;
+                    $cls = 'video-card-pill video-card-route' . ($active ? ' is-active' : '');
+                    $pills .= '<button type="button" class="' . $cls . '" data-route="' . $rIdx . '" aria-pressed="' . ($active ? 'true' : 'false') . '">'
+                        . htmlspecialchars($route['label'], ENT_QUOTES, 'UTF-8') . '</button>';
+                }
+                $rows .= '<div class="video-card-row video-card-routes" role="group" aria-label="播放线路"><span class="video-card-row-label">线路</span><div class="video-card-row-list">' . $pills . '</div></div>';
+            }
+            $episodeFallbackPosters = [];
+            for ($j = 0; $j < $episodeCount; $j++) {
+                $fallbackPoster = $defaultPoster;
+                foreach ($routes as $route) {
+                    if (isset($route['episodes'][$j]) && $route['episodes'][$j]['poster'] !== '') {
+                        $fallbackPoster = $route['episodes'][$j]['poster'];
+                        break;
+                    }
+                }
+                $episodeFallbackPosters[$j] = $fallbackPoster;
+            }
+            $pills = '';
+            for ($j = 0; $j < $episodeCount; $j++) {
+                $label = '';
+                foreach ($routes as $route) {
+                    if (isset($route['episodes'][$j]) && trim($route['episodes'][$j]['label']) !== '') {
+                        $label = $route['episodes'][$j]['label'];
+                        break;
+                    }
+                }
+                if ($label === '') {
+                    $label = '第 ' . ($j + 1) . ' 集';
+                }
+                $active = $j === 0;
+                $cls = 'video-card-pill video-card-episode' . ($active ? ' is-active' : '');
+                $btnAttrs = '';
+                if ($hasRoutes) {
+                    foreach ($routes as $rIdx => $route) {
+                        if (!isset($route['episodes'][$j])) {
+                            continue;
+                        }
+                        $ep = $route['episodes'][$j];
+                        $btnAttrs .= ' data-src-' . $rIdx . '="' . htmlspecialchars($ep['src'], ENT_QUOTES, 'UTF-8') . '"';
+                        $poster = $ep['poster'] !== '' ? $ep['poster'] : $episodeFallbackPosters[$j];
+                        if ($poster !== '') {
+                            $btnAttrs .= ' data-poster-' . $rIdx . '="' . htmlspecialchars($poster, ENT_QUOTES, 'UTF-8') . '"';
+                        }
+                    }
+                } else {
+                    $ep = $routes[0]['episodes'][$j];
+                    $btnAttrs .= ' data-src="' . htmlspecialchars($ep['src'], ENT_QUOTES, 'UTF-8') . '"';
+                    $poster = $ep['poster'] !== '' ? $ep['poster'] : $episodeFallbackPosters[$j];
+                    if ($poster !== '') {
+                        $btnAttrs .= ' data-poster="' . htmlspecialchars($poster, ENT_QUOTES, 'UTF-8') . '"';
+                    }
+                }
+                $pills .= '<button type="button" class="' . $cls . '" role="tab" aria-selected="' . ($active ? 'true' : 'false') . '"' . $btnAttrs . '>'
+                    . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</button>';
+            }
+            $rows .= '<div class="video-card-row video-card-episodes" role="tablist" aria-label="选集"><span class="video-card-row-label">选集</span><div class="video-card-row-list">' . $pills . '</div></div>';
+            $optionsHtml = '<div class="video-card-options">' . $rows . '</div>';
+        }
+
+        $titleEsc = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
+        $headHtml = '<div class="video-card-head"><span class="video-card-title">' . self::VIDEO_ICON
+            . '<span class="video-card-name">' . $titleEsc . '</span></span><span class="video-card-badge">'
+            . htmlspecialchars($badge, ENT_QUOTES, 'UTF-8') . '</span></div>';
+
+        $posterAttr = $initialPoster !== '' ? ' data-poster="' . htmlspecialchars($initialPoster, ENT_QUOTES, 'UTF-8') . '"' : '';
+        $mediaTag = $hasHls ? 'hlsjs-video' : 'video';
+        $iframeTag = '<iframe class="video-card-frame-el" title="' . $titleEsc
+            . '" loading="lazy" allowfullscreen allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
+        if ($isIframe) {
+            $stageHtml = '<div class="video-card-stage video-card-stage-iframe">'
+                . '<iframe class="video-card-frame-el" title="' . $titleEsc
+                . '" data-src="' . htmlspecialchars($initialSrc, ENT_QUOTES, 'UTF-8')
+                . '" loading="lazy" allowfullscreen allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>';
+            $type = 'iframe';
+        } elseif ($isMixed) {
+            $initialH5Src = $initialIsIframe ? '' : $initialSrc;
+            $stageHtml = '<div class="video-card-stage video-card-stage-h5"' . ($initialIsIframe ? ' hidden' : '') . '>'
+                . '<video-player' . $posterAttr . '><video-skin>'
+                . '<' . $mediaTag . ' class="video-card-el" data-src="' . htmlspecialchars($initialH5Src, ENT_QUOTES, 'UTF-8') . '" playsinline preload="metadata"></' . $mediaTag . '>'
+                . '</video-skin></video-player></div>'
+                . '<div class="video-card-stage video-card-stage-iframe"' . ($initialIsIframe ? '' : ' hidden') . '>' . $iframeTag . '</div>';
+            $type = 'mixed';
+        } else {
+            $stageHtml = '<div class="video-card-stage video-card-stage-h5"><video-player' . $posterAttr . '><video-skin>'
+                . '<' . $mediaTag . ' class="video-card-el" data-src="' . htmlspecialchars($initialSrc, ENT_QUOTES, 'UTF-8') . '" playsinline preload="metadata"></' . $mediaTag . '>'
+                . '</video-skin></video-player></div>';
+            $type = 'h5';
+        }
+
+        return '<div class="video-card" data-video-card data-video-type="' . $type . '">' . $headHtml . $stageHtml . $optionsHtml . '</div>';
     }
 
     /** [post] 文章引用卡片 */
@@ -690,9 +1198,10 @@ class ContentFilter
             $widget = \Helper::widgetById('Contents', $cid);
             if (!$widget || empty($widget->title)) throw new \Exception('Content not found');
             if ($widget->type !== $type) throw new \Exception('Type mismatch');
-            $thumb = ThumbnailHelper::showThumbnail($widget, true) ?? '';
+            $cfg = ThumbnailHelper::getCardImageConfig($widget);
+            $thumb = $cfg['displayImages'][0] ?? '';
             $time = date('Y-m-d', (int) $widget->created);
-            $excerpt = XPro::excerpt((string) $widget->content, 120);
+            $excerpt = XPro::excerptFromRaw((string) $widget->text, 120);
             $data = ['title' => (string) $widget->title, 'url' => (string) $widget->permalink, 'thumb' => $thumb, 'type' => $type, 'excerpt' => $excerpt, 'time' => $time];
             self::$contentCache[$cacheKey] = $data;
             return self::buildQuoteCardHtml($data);
@@ -814,7 +1323,8 @@ class ContentFilter
             }
 
             $inner = substr($html, $pStart + $tagLen, $endPos - $pStart - $tagLen);
-            if (stripos($inner, '<img') !== false || stripos($inner, '<div') !== false) {
+            $hasBlockImage = preg_match('#<img\b(?![^>]*\bclass=["\'][^"\']*no-fancybox)[^>]*>#i', $inner) === 1;
+            if ($hasBlockImage || stripos($inner, '<div') !== false) {
                 // 清理块级短代码产物（div）前后的冗余 <br>（段落内换行标记），div 为块级元素无需 br 分隔
                 $inner = preg_replace('#<br\s*/?>(?=\s*<div\b)#i', '', $inner);
                 $inner = preg_replace('#(</div>)\s*<br\s*/?>#i', '$1', $inner);

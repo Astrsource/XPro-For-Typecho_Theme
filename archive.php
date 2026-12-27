@@ -36,22 +36,24 @@ $currentRequestUrl = $this->request->getRequestUrl();
                     <span class="archive-ctx-badge" id="archive-ctx-badge"><?php XPro::esc($archiveTotal . ' 篇文章'); ?></span>
                 </div>
             </div>
-            <div class="archive-toolbar-actions">
-                <div class="archive-sort">
-                    <button class="archive-sort-btn" id="archive-sort-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
-                        <span id="archive-sort-label"><?php XPro::esc($currentSortLabel); ?></span>
-                        <svg class="icon" aria-hidden="true" viewbox="0 0 24 24"><path d="M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z"></path></svg>
-                    </button>
-                    <div class="archive-sort-dropdown" id="archive-sort-dropdown" role="listbox" aria-label="排序选项">
-                        <?php foreach ($allowedSorts as $sortKey => $sortLabel) {
-                            $sortUrl   = buildArchiveSortUrl($currentRequestUrl, $sortKey);
-                            $isCurrent = $sortKey === $currentSort;
-                        ?>
-                        <a href="<?php XPro::esc($sortUrl); ?>" class="archive-sort-option<?= $isCurrent ? ' active' : ''; ?>" data-sort="<?php XPro::esc($sortKey); ?>" role="option"<?= $isCurrent ? ' aria-selected="true"' : ''; ?>><?php XPro::esc($sortLabel); ?></a>
-                        <?php } ?>
+            <?php if ($this->have()) { ?>
+                <div class="archive-toolbar-actions">
+                    <div class="archive-sort">
+                        <button class="archive-sort-btn" id="archive-sort-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
+                            <span id="archive-sort-label"><?php XPro::esc($currentSortLabel); ?></span>
+                            <svg class="icon" aria-hidden="true" viewbox="0 0 24 24"><path d="M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z"></path></svg>
+                        </button>
+                        <div class="archive-sort-dropdown" id="archive-sort-dropdown" role="listbox" aria-label="排序选项">
+                            <?php foreach ($allowedSorts as $sortKey => $sortLabel) {
+                                $sortUrl   = buildArchiveSortUrl($currentRequestUrl, $sortKey);
+                                $isCurrent = $sortKey === $currentSort;
+                            ?>
+                            <a href="<?php XPro::esc($sortUrl); ?>" class="archive-sort-option<?= $isCurrent ? ' active' : ''; ?>" data-sort="<?php XPro::esc($sortKey); ?>" role="option"<?= $isCurrent ? ' aria-selected="true"' : ''; ?>><?php XPro::esc($sortLabel); ?></a>
+                            <?php } ?>
+                        </div>
                     </div>
                 </div>
-            </div>
+            <?php } ?>
         </div>
         <?php if ($archiveDesc !== null && $archiveDesc !== '' && $this->is('category')) { ?>
         <p class="archive-category-desc"><?php XPro::esc($archiveDesc); ?></p>

@@ -20,8 +20,16 @@ spl_autoload_register(function ($className) {
         'SeoHelper'         => __DIR__ . '/libs/SeoHelper.php',
         'ThumbnailHelper'   => __DIR__ . '/libs/ThumbnailHelper.php',
         'ContentFilter'     => __DIR__ . '/libs/ContentFilter.php',
+        'MarkdownExt'       => __DIR__ . '/libs/MarkdownExt.php',
         'HotSearch'         => __DIR__ . '/libs/HotSearch.php',
         'AjaxComment'       => __DIR__ . '/libs/AjaxComment.php',
+        'ReplyVisible'      => __DIR__ . '/libs/ReplyVisible.php',
+        'PrivateComment'    => __DIR__ . '/libs/PrivateComment.php',
+        'OwoHelper'         => __DIR__ . '/libs/OwoHelper.php',
+        'ExternalLink'      => __DIR__ . '/libs/ExternalLink.php',
+        'AuthorMedia'       => __DIR__ . '/libs/AuthorMedia.php',
+        'ThumbCache'        => __DIR__ . '/libs/ThumbCache.php',
+        'VideoCover'        => __DIR__ . '/libs/VideoCover.php',
     ];
 
     if (isset($map[$className])) {
@@ -39,7 +47,9 @@ require_once __DIR__ . '/libs/FunctionsConfig.php';
 
 Typecho_Plugin::factory('Widget_Abstract_Contents')->contentEx = ['ContentFilter', 'parseContent'];
 Typecho_Plugin::factory('Widget_Abstract_Contents')->excerptEx = ['ContentFilter', 'parseContent'];
-Typecho_Plugin::factory('Widget_Archive')->header = ['Add_Config', 'header'];  
+Typecho_Plugin::factory('Widget_Abstract_Contents')->markdown = ['MarkdownExt', 'parse'];
+Typecho_Plugin::factory('Widget_Abstract_Comments')->markdown = ['MarkdownExt', 'parse'];
+Typecho_Plugin::factory('Widget_Archive')->callHead = ['Add_Config', 'header'];
 Typecho_Plugin::factory('Widget_Archive')->footer = ['Add_Config', 'footer'];  
 Typecho_Plugin::factory('admin/write-post.php')->bottom = ['Add_Config', 'Button'];  
 Typecho_Plugin::factory('admin/write-page.php')->bottom = ['Add_Config', 'Button'];  
@@ -102,6 +112,21 @@ function themeInit($archive) {
 
     if ($archive->is('single') && $archive->request->get('themeAction') === 'loadMoreComments') {
         AjaxComment::loadMore($archive);
+    }
+
+    if ($archive->request->get('action') === 'go') {
+        ExternalLink::render($archive);
+        exit;
+    }
+
+    if ($archive->request->get('action') === 'mediaThumb') {
+        ThumbCache::output($archive);
+        exit;
+    }
+
+    if ($archive->request->get('action') === 'videoCover') {
+        VideoCover::output($archive);
+        exit;
     }
 
     if ($archive->request->get('action') == 'like') {
@@ -378,9 +403,16 @@ class Add_Config
      * 添加额外编辑器按钮  
      *   
      */  
-    public static function Button()  
-    {  
-        echo '<script type="text/javascript" src="'.Helper::options()->themeUrl.'/libs/libs.js"></script>';  
+    public static function Button()
+    {
+        $themeUrl  = OwoHelper::getThemeUrl();
+        $owoConfig = [
+            'api'      => OwoHelper::getApiUrl(),
+            'cdn'      => OwoHelper::getCdnSource(),
+            'themeUrl' => $themeUrl,
+        ];
+        echo '<script>window.XPRO_EDITOR_OWO = ' . json_encode($owoConfig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>';
+        echo '<script type="text/javascript" src="' . $themeUrl . '/libs/libs.js"></script>';
     }
     
     /**  
@@ -515,7 +547,7 @@ function xproFetchLatestRelease(string &$error): ?array
  */
 function xproGetLatestRelease(): array
 {
-    $cacheFile = __DIR__ . '/libs/cache/github_theme_release.json';
+    $cacheFile = __DIR__ . '/libs/cache/github/github_theme_release.json';
 
     // 手动点击「重新检测」时先清除缓存
     if (isset($_GET['xpro_refresh_version'])) {

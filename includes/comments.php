@@ -17,6 +17,11 @@ $commentsCount = (int) $this->commentsNum;
 $user = \Typecho\Widget::widget('Widget_User');
 $options = \Typecho\Widget::widget('Widget_Options');
 
+/* 评论表情选择器：owo 表情数据（按后台配置过滤、合并并解析 CDN 源） */
+$themeUrl  = rtrim((string) $options->themeUrl, '/');
+$owoApiUrl = OwoHelper::getApiUrl();
+$owoCdn    = OwoHelper::getCdnSource();
+
 $hasLogin     = $user->hasLogin();
 $commentAllowed = $this->allow('comment');
 
@@ -113,12 +118,40 @@ $formUrl    = $hasLogin
             <?php } ?>
             <textarea class="comment-form-input" id="comment-form-textarea" name="text" placeholder="写下你的想法..." aria-label="评论内容"></textarea>
             <div class="comment-form-actions">
-                <!-- <label class="comment-form-private">
-                    <input type="checkbox" class="comment-form-private-input" id="comment-form-private" aria-label="私密评论">
-                    <span class="comment-form-private-switch" aria-hidden="true"></span>
-                    <span class="comment-form-private-label">私密评论</span>
-                </label> -->
-                <div></div>
+                <div class="comment-form-actions-left">
+                    <label class="comment-form-private">
+                        <input type="checkbox" class="comment-form-private-input" id="comment-form-private" aria-label="私密评论">
+                        <span class="comment-form-private-switch" aria-hidden="true"></span>
+                        <span class="comment-form-private-label">私密评论</span>
+                    </label>
+                    <div class="comment-emoji-picker">
+                        <button type="button" class="comment-form-btn ghost icon-only comment-emoji-trigger" id="comment-emoji-trigger" aria-label="插入表情" title="插入表情" aria-haspopup="dialog" aria-expanded="false" aria-controls="comment-emoji-panel">
+                            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                                <path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20ZM8.5 12.5C9.32843 12.5 10 11.8284 10 11C10 10.1716 9.32843 9.5 8.5 9.5C7.67157 9.5 7 10.1716 7 11C7 11.8284 7.67157 12.5 8.5 12.5ZM15.5 12.5C16.3284 12.5 17 11.8284 17 11C17 10.1716 16.3284 9.5 15.5 9.5C14.6716 9.5 14 10.1716 14 11C14 11.8284 14.6716 12.5 15.5 12.5ZM12 17C9.79086 17 8 15.2091 8 13H10C10 14.1046 10.8954 15 12 15C13.1046 15 14 14.1046 14 13H16C16 15.2091 14.2091 17 12 17Z"></path>
+                            </svg>
+                        </button>
+                        <div class="comment-emoji-panel" id="comment-emoji-panel" role="dialog" aria-label="表情选择器" data-owo-api="<?php XPro::esc($owoApiUrl); ?>" data-owo-cdn="<?php XPro::esc($owoCdn); ?>" data-theme-url="<?php XPro::esc($themeUrl); ?>" hidden>
+                            <div class="comment-emoji-tabs" role="tablist" aria-label="表情类型">
+                                <button type="button" class="comment-emoji-tab active" data-tab="emoji" role="tab" aria-selected="true">表情</button>
+                                <button type="button" class="comment-emoji-tab" data-tab="kaomoji" role="tab" aria-selected="false">颜文字</button>
+                                <button type="button" class="comment-emoji-tab" data-tab="owo" role="tab" aria-selected="false">owo</button>
+                            </div>
+                            <div class="comment-emoji-body">
+                                <div class="comment-emoji-pane" data-pane="emoji" role="tabpanel">
+                                    <div class="comment-emoji-cats" role="tablist" aria-label="表情分类"></div>
+                                    <div class="comment-emoji-grid"></div>
+                                </div>
+                                <div class="comment-emoji-pane" data-pane="kaomoji" role="tabpanel" hidden>
+                                    <div class="comment-kaomoji-list"></div>
+                                </div>
+                                <div class="comment-emoji-pane" data-pane="owo" role="tabpanel" hidden>
+                                    <div class="comment-owo-folders" role="tablist" aria-label="owo 表情分组"></div>
+                                    <div class="comment-owo-grid"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 <div class="comment-form-actions-right">
                     <button type="button" class="comment-form-btn ghost icon-only" id="comment-form-cancel" hidden aria-label="取消回复">
                         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
@@ -137,8 +170,9 @@ $formUrl    = $hasLogin
     <?php } ?>
 
     <div class="comment-list">
+        <?php $commentMap = PrivateComment::mapComments($allApproved); ?>
         <?php foreach ($topRows as $row) { ?>
-            <?= AjaxComment::renderCommentItem($row, $ownerId, $allApproved); ?>
+            <?= AjaxComment::renderCommentItem($row, $ownerId, $allApproved, $commentMap); ?>
             <?php if ($threaded) {
                 $descendants = [];
                 $queue = $childrenMap[(int) $row['coid']] ?? [];
@@ -154,7 +188,7 @@ $formUrl    = $hasLogin
                     return ($a['created'] ?? 0) - ($b['created'] ?? 0);
                 });
                 foreach ($descendants as $desc) {
-                    echo AjaxComment::renderCommentItem($desc, $ownerId, $allApproved);
+                    echo AjaxComment::renderCommentItem($desc, $ownerId, $allApproved, $commentMap);
                 }
             } ?>
         <?php } ?>

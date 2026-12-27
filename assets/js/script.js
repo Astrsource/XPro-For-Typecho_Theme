@@ -137,20 +137,25 @@ const ThemeManager = {
     if (typeof window.Fancybox !== 'undefined') {
       requestAnimationFrame(() => {
         const theme = this.html.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-        // 销毁所有现有 Fancybox 实例
+        // 销毁所有现有 Fancybox 实例（兼容 Fancybox 5 的 getInstances 与 Fancybox 6 的 getInstance）
         if (window.Fancybox.getInstances) {
           window.Fancybox.getInstances().forEach(inst => inst.destroy());
+        } else if (typeof window.Fancybox.getInstance === 'function') {
+          let inst;
+          while ((inst = window.Fancybox.getInstance())) {
+            inst.destroy();
+          }
         }
         this._initFancybox(theme);
       });
     }
   },
   /**
-   * 初始化 Fancybox 配置
+   * 生成 Fancybox 默认配置（普通图片绑定的与 Live Photo 灯箱共用）
    * @param {string} theme - 'dark' | 'light'
    */
-  _initFancybox(theme) {
-    window.Fancybox.bind('[data-fancybox]', {
+  _fancyboxOptions(theme) {
+    return {
       theme,
       loop: true,
       Image: { protect: true },
@@ -174,6 +179,118 @@ const ThemeManager = {
         }
       },
       Slideshow: { timeout: 5000 }
+    };
+  },
+  /**
+   * 初始化 Fancybox 配置
+   * @param {string} theme - 'dark' | 'light'
+   */
+  _initFancybox(theme) {
+    window.Fancybox.bind('[data-fancybox]', this._fancyboxOptions(theme));
+  }
+};
+
+// ============================================================
+// 2.4 外观管理器（游客自定义站点颜色 / 站点布局）
+// ============================================================
+const AppearanceManager = {
+  COLOR_KEY: 'xpro_site_color',
+  LAYOUT_KEY: 'xpro_site_layout',
+  COLORS: ['blue', 'pink', 'green', 'purple', 'orange', 'yellow'],
+  LAYOUTS: ['boxed', 'boxed-float', 'full'],
+  _bound: false,
+  html: document.documentElement,
+
+  init() {
+    const toggle = Utils.$('#appearance-toggle');
+    if (!toggle) return;
+    this._syncActive();
+    if (this._bound) return;
+    this._bound = true;
+    Utils.on(toggle, 'click', (e) => {
+      e.stopPropagation();
+      this.toggle();
+    });
+    Utils.on(document, 'click', (e) => {
+      const colorBtn = e.target.closest('[data-appearance-color]');
+      if (colorBtn) {
+        this.applyColor(colorBtn.getAttribute('data-appearance-color'), true);
+        return;
+      }
+      const layoutBtn = e.target.closest('[data-appearance-layout]');
+      if (layoutBtn) {
+        this.applyLayout(layoutBtn.getAttribute('data-appearance-layout'), true);
+        return;
+      }
+      if (!e.target.closest('.appearance-control')) {
+        this.close();
+      }
+    });
+    Utils.on(document, 'keydown', (e) => {
+      if (e.key === 'Escape') this.close();
+    });
+    Utils.on(window, 'storage', (e) => {
+      if (e.key === this.COLOR_KEY && this.COLORS.indexOf(e.newValue) !== -1) {
+        this.applyColor(e.newValue, false);
+      }
+      if (e.key === this.LAYOUT_KEY && this.LAYOUTS.indexOf(e.newValue) !== -1) {
+        this.applyLayout(e.newValue, false);
+      }
+    });
+  },
+
+  toggle() {
+    const panel = Utils.$('.appearance-panel');
+    const toggle = Utils.$('#appearance-toggle');
+    if (!panel) return;
+    const open = !panel.classList.contains('open');
+    panel.classList.toggle('open', open);
+    panel.toggleAttribute('inert', !open);
+    panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  },
+
+  close() {
+    const panel = Utils.$('.appearance-panel');
+    const toggle = Utils.$('#appearance-toggle');
+    if (panel) {
+      panel.classList.remove('open');
+      panel.setAttribute('inert', '');
+      panel.setAttribute('aria-hidden', 'true');
+    }
+    if (toggle) toggle.setAttribute('aria-expanded', 'false');
+  },
+
+  applyColor(color, save) {
+    if (this.COLORS.indexOf(color) === -1) return;
+    this.html.setAttribute('theme-color', color);
+    if (save) {
+      try { localStorage.setItem(this.COLOR_KEY, color); } catch (e) {}
+    }
+    this._syncActive();
+  },
+
+  applyLayout(layout, save) {
+    if (this.LAYOUTS.indexOf(layout) === -1) return;
+    this.html.setAttribute('data-layout', layout);
+    if (save) {
+      try { localStorage.setItem(this.LAYOUT_KEY, layout); } catch (e) {}
+    }
+    this._syncActive();
+  },
+
+  _syncActive() {
+    const color = this.html.getAttribute('theme-color') || '';
+    const layout = this.html.getAttribute('data-layout') || '';
+    Utils.$$('[data-appearance-color]').forEach((btn) => {
+      const active = btn.getAttribute('data-appearance-color') === color;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
+    Utils.$$('[data-appearance-layout]').forEach((btn) => {
+      const active = btn.getAttribute('data-appearance-layout') === layout;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
     });
   }
 };
@@ -375,6 +492,86 @@ const NoticeManager = {
       new RegExp('(?:^|; )' + name.replace(/([.*+?^${}()|[\]\\])/g, '\\$1') + '=([^;]*)')
     );
     return match ? decodeURIComponent(match[1]) : null;
+  }
+};
+
+// ============================================================
+// 6.5 过期文章提醒管理器
+// ============================================================
+const ExpiredNoticeManager = {
+  STORAGE_KEY: 'xpro_expired_notified_cids',
+  _notice: null,
+  _timer: null,
+  _snackbar: null,
+
+  init() {
+    const notice = Utils.$('[data-expired-notice]');
+    if (notice && notice === this._notice) return;
+    // 切换页面后清理上一页可能残留的过期提醒定时器与 Snackbar
+    this._clearPending();
+    this._notice = notice || null;
+    // 过期文章提示仅在文章页（post.php）生效，独立页面/其他页面不需要
+    if (!notice || !notice.closest('[data-entry-type="post"]')) return;
+    if (notice.dataset.notified === '1') return;
+    notice.dataset.notified = '1';
+    const cid = String(notice.dataset.expiredCid || '');
+    if (cid !== '' && this._hasNotified(cid)) return;
+    if (cid !== '') this._markNotified(cid);
+    const message = notice.dataset.expiredMessage || '本文已多日未更新，内容可能已过时';
+    this._timer = setTimeout(() => {
+      this._timer = null;
+      if (!notice.isConnected || !notice.closest('[data-entry-type="post"]')) return;
+      if (typeof SnackbarManager !== 'undefined') {
+        this._snackbar = SnackbarManager.show(message, 'warning', 4000) || null;
+      }
+    }, 600);
+  },
+
+  /** 页面切换前取消待展示的过期提醒并移除对应 Snackbar */
+  reset() {
+    this._clearPending();
+    this._notice = null;
+  },
+
+  _clearPending() {
+    if (this._timer) {
+      clearTimeout(this._timer);
+      this._timer = null;
+    }
+    if (this._snackbar) {
+      if (typeof SnackbarManager !== 'undefined' && typeof SnackbarManager.dismiss === 'function') {
+        SnackbarManager.dismiss(this._snackbar);
+      } else if (this._snackbar.parentNode) {
+        this._snackbar.parentNode.removeChild(this._snackbar);
+      }
+      this._snackbar = null;
+    }
+  },
+
+  _getNotified() {
+    try {
+      const raw = localStorage.getItem(this.STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  },
+
+  _hasNotified(cid) {
+    return this._getNotified().indexOf(cid) !== -1;
+  },
+
+  _markNotified(cid) {
+    try {
+      const list = this._getNotified();
+      if (list.indexOf(cid) !== -1) return;
+      list.push(cid);
+      if (list.length > 200) {
+        list.splice(0, list.length - 200);
+      }
+      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(list));
+    } catch (e) {}
   }
 };
 
@@ -694,7 +891,7 @@ const AccordionManager = {
     Utils.on(document, 'keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       const item = e.target.closest('[data-has-submenu]');
-      if (!item) return;
+      if (!item || item.tagName === 'BUTTON') return;
       e.preventDefault();
       this.toggle(item);
     });
@@ -924,6 +1121,33 @@ const TOCManager = {
 
   _clearActive() {
     this.tocLinks.forEach(link => link.classList.remove('active'));
+  }
+};
+
+// ============================================================
+// 14.5 文章内目录（[toc]）管理器
+// ============================================================
+const PostTocManager = {
+  NAV_OFFSET: 80,
+  _bound: false,
+
+  init() {
+    if (this._bound) return;
+    this._bound = true;
+    Utils.on(document, 'click', (e) => {
+      const link = e.target.closest('.post-toc-link');
+      if (!link) return;
+      const href = link.getAttribute('href');
+      if (!href || !href.startsWith('#')) return;
+      const target = document.getElementById(href.slice(1));
+      if (!target) return;
+      e.preventDefault();
+      const offset = target.getBoundingClientRect().top + window.scrollY - this.NAV_OFFSET;
+      window.scrollTo({
+        top: offset,
+        behavior: Utils.prefersReducedMotion() ? 'auto' : 'smooth'
+      });
+    });
   }
 };
 
@@ -1169,6 +1393,11 @@ const LikeManager = {
 // ============================================================
 // 18. 评论管理器（回复模式）
 // ============================================================
+var PRIVATE_COMMENT_ICON_PATH = 'M19 10H20C20.5523 10 21 10.4477 21 11V21C21 21.5523 20.5523 22 20 22H4C3.44772 22 3 21.5523 3 21V11C3 10.4477 3.44772 10 4 10H5V9C5 5.13401 8.13401 2 12 2C15.866 2 19 5.13401 19 9V10ZM17 10V9C17 6.23858 14.7614 4 12 4C9.23858 4 7 6.23858 7 9V10H17ZM11 14V18H13V14H11Z';
+var PRIVATE_COMMENT_BADGE_HTML = '<span class="comment-item-badge private"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' + PRIVATE_COMMENT_ICON_PATH + '"></path></svg>私密</span>';
+var PRIVATE_COMMENT_LOCKED_TEXT = '该评论为私密评论，仅文章作者与评论发起者可见';
+var PRIVATE_COMMENT_LOCKED_HTML = '<div class="comment-private-lock" role="note"><span class="comment-private-lock-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="' + PRIVATE_COMMENT_ICON_PATH + '"></path></svg></span><span class="comment-private-lock-text">' + PRIVATE_COMMENT_LOCKED_TEXT + '</span></div>';
+
 const CommentManager = {
   form: null,
   textarea: null,
@@ -1356,7 +1585,20 @@ _bindFormSubmit() {
                 self.textarea.placeholder = '写下你的想法...';
                 self.textarea.classList.remove('is-private');
                 if (self.privateCheckbox) self.privateCheckbox.checked = false;
-                if (data.msg) {
+                // 回复可见：评论通过后服务端返回解锁后的正文，直接替换并重新初始化内容区模块
+                if (data.replyUnlocked && typeof data.postContent === 'string' && data.postContent !== '') {
+                    var postContent = Utils.$('.post-content');
+                    if (postContent) {
+                        postContent.innerHTML = data.postContent;
+                        AppModules.runGroup(AppModules.content);
+                    }
+                    if (window.xproSwup && window.xproSwup.cache && window.xproSwup.cache.clear) {
+                        window.xproSwup.cache.clear();
+                    }
+                }
+                if (data.replyUnlocked) {
+                    SnackbarManager.show('评论成功，回复可见内容已解锁', 'success', 3000);
+                } else if (data.msg) {
                     SnackbarManager.show(data.msg, data.comment && data.comment.status === 'waiting' ? 'warning' : 'success', 3000);
                 }
             } else {
@@ -1386,6 +1628,7 @@ _insertComment(comment) {
     var html = '';
     html += '<article class="comment-item';
     if (comment.parent > 0) html += ' is-reply';
+    if (comment.isPrivate) html += comment.locked ? ' is-private is-private-locked' : ' is-private';
     html += '" id="comment-' + comment.coid + '">';
     html += '<img src="' + (comment.avatar || '') + '" alt="' + comment.author + '的头像" class="avatar" loading="lazy">';
     html += '<div class="comment-item-body">';
@@ -1396,17 +1639,24 @@ _insertComment(comment) {
         html += '<span class="comment-item-author">' + comment.author + '</span>';
     }
     if (comment.isAuthor) html += '<span class="comment-item-badge">作者</span>';
+    if (comment.isPrivate) html += PRIVATE_COMMENT_BADGE_HTML;
     html += '<time class="comment-item-date" datetime="' + comment.datetime + '">' + comment.datetime + '</time>';
     html += '</div>';
     if (comment.parent > 0 && comment.parentAuthor) {
-        html += '<blockquote class="comment-quote">';
+        html += '<blockquote class="comment-quote' + (comment.parentLocked ? ' is-locked' : '') + '">';
         html += '<a href="#comment-' + comment.parent + '" class="comment-reply-mention">@' + comment.parentAuthor + '</a>';
-        if (comment.parentText) {
+        if (comment.parentLocked) {
+            html += '<p class="comment-quote-text">' + PRIVATE_COMMENT_LOCKED_TEXT + '</p>';
+        } else if (comment.parentText) {
             html += '<p class="comment-quote-text">' + comment.parentText + '</p>';
         }
         html += '</blockquote>';
     }
-    html += '<div class="comment-item-text">' + (comment.content || '') + '</div>';
+    if (comment.locked) {
+        html += '<div class="comment-item-text is-locked">' + PRIVATE_COMMENT_LOCKED_HTML + '</div>';
+    } else {
+        html += '<div class="comment-item-text">' + (comment.content || '') + '</div>';
+    }
     html += '<div class="comment-item-actions">';
     html += '<button class="comment-item-action" aria-label="回复这条评论">';
     html += '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H14C18.4183 3 22 6.58172 22 11C22 15.4183 18.4183 19 14 19V22.5C9 20.5 2 17.5 2 11C2 6.58172 5.58172 3 10 3ZM12 17H14C17.3137 17 20 14.3137 20 11C20 7.68629 17.3137 5 14 5H10C6.68629 5 4 7.68629 4 11C4 14.61 6.46208 16.9656 12 19.4798V17Z"></path></svg>';
@@ -1511,6 +1761,7 @@ _insertComment(comment) {
     var html = '';
     html += '<article class="comment-item';
     if (comment.parent > 0) html += ' is-reply';
+    if (comment.isPrivate) html += comment.locked ? ' is-private is-private-locked' : ' is-private';
     html += '" id="comment-' + comment.coid + '" style="animation:none;">';
     html += '<img src="' + (comment.avatar || '') + '" alt="' + comment.author + '的头像" class="avatar" loading="lazy">';
     html += '<div class="comment-item-body">';
@@ -1521,17 +1772,24 @@ _insertComment(comment) {
       html += '<span class="comment-item-author">' + comment.author + '</span>';
     }
     if (comment.isAuthor) html += '<span class="comment-item-badge">作者</span>';
+    if (comment.isPrivate) html += PRIVATE_COMMENT_BADGE_HTML;
     html += '<time class="comment-item-date" datetime="' + comment.datetime + '">' + comment.datetime + '</time>';
     html += '</div>';
     if (comment.parent > 0 && comment.parentAuthor) {
-      html += '<blockquote class="comment-quote">';
+      html += '<blockquote class="comment-quote' + (comment.parentLocked ? ' is-locked' : '') + '">';
       html += '<a href="#comment-' + comment.parent + '" class="comment-reply-mention">@' + comment.parentAuthor + '</a>';
-      if (comment.parentText) {
+      if (comment.parentLocked) {
+        html += '<p class="comment-quote-text">' + PRIVATE_COMMENT_LOCKED_TEXT + '</p>';
+      } else if (comment.parentText) {
         html += '<p class="comment-quote-text">' + comment.parentText + '</p>';
       }
       html += '</blockquote>';
     }
-    html += '<div class="comment-item-text">' + (comment.content || '') + '</div>';
+    if (comment.locked) {
+      html += '<div class="comment-item-text is-locked">' + PRIVATE_COMMENT_LOCKED_HTML + '</div>';
+    } else {
+      html += '<div class="comment-item-text">' + (comment.content || '') + '</div>';
+    }
     html += '<div class="comment-item-actions">';
     html += '<button class="comment-item-action" aria-label="回复这条评论">';
     html += '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H14C18.4183 3 22 6.58172 22 11C22 15.4183 18.4183 19 14 19V22.5C9 20.5 2 17.5 2 11C2 6.58172 5.58172 3 10 3ZM12 17H14C17.3137 17 20 14.3137 20 11C20 7.68629 17.3137 5 14 5H10C6.68629 5 4 7.68629 4 11C4 14.61 6.46208 16.9656 12 19.4798V17Z"></path></svg>';
@@ -1550,7 +1808,9 @@ _insertComment(comment) {
     if (!targetComment) return;
     targetComment.insertAdjacentElement('afterend', this.form);
     if (this.textarea) {
-      this.textarea.placeholder = `回复 ${authorName}`;
+      this.textarea.placeholder = (this.privateCheckbox && this.privateCheckbox.checked)
+        ? '已开启私密评论/回复...'
+        : '回复 ' + authorName;
       this.textarea.value = '';
       this.textarea.focus();
     }
@@ -1569,12 +1829,531 @@ _insertComment(comment) {
     this.replyAuthorName = null;
     if (this.textarea) {
       this.textarea.value = '';
-      this.textarea.placeholder = '写下你的想法...';
+      this.textarea.placeholder = (this.privateCheckbox && this.privateCheckbox.checked)
+        ? '已开启私密评论/回复...'
+        : '写下你的想法...';
     }
     if (this.cancelBtn) this.cancelBtn.hidden = true;
     const commentList = Utils.$('.comment-list');
     if (commentList && this.form) {
       commentList.insertBefore(this.form, commentList.firstChild);
+    }
+  }
+};
+
+// ============================================================
+// 18.5 评论表情选择器（Emoji / 颜文字 / owo）
+// ============================================================
+var COMMENT_EMOJI_CATEGORIES = [
+  {
+    key: 'common',
+    label: '常用',
+    items: ['😀', '😂', '😊', '😍', '🥰', '😘', '😎', '🤔', '😅', '😭', '😡', '👍', '👏', '🙏', '🎉', '❤️', '🔥', '✨', '💯', '💪', '🥺', '😴', '🤗', '👀']
+  },
+  {
+    key: 'smile',
+    label: '笑脸',
+    items: ['😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '🥲', '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😋', '😛', '😝', '😜', '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏', '😒', '😔', '😟', '😕', '🙁', '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡', '🤯', '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔', '🤭', '🤫', '😶', '😐', '😑', '😬', '🙄', '😯', '😮', '😲', '🥱', '😴', '🤤', '😪', '😵', '🤢', '🤮', '🤧', '😷', '🤒', '🤕']
+  },
+  {
+    key: 'gesture',
+    label: '手势',
+    items: ['👍', '👎', '👌', '✌️', '🤞', '🤟', '🤘', '🤙', '👈', '👉', '👆', '👇', '☝️', '👋', '🤚', '🖐️', '🖖', '👏', '🙌', '👐', '🤲', '🤝', '🙏', '💪', '✍️', '💅', '🤳', '👀', '👁️', '👄', '👅', '👂', '👃']
+  },
+  {
+    key: 'heart',
+    label: '爱心',
+    items: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '♥️', '💋', '💌']
+  },
+  {
+    key: 'animal',
+    label: '动物',
+    items: ['🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🐨', '🐯', '🦁', '🐮', '🐷', '🐸', '🐵', '🙈', '🙉', '🙊', '🐒', '🐔', '🐧', '🐦', '🐤', '🐣', '🦆', '🦅', '🦉', '🦄', '🐝', '🐛', '🦋', '🐌', '🐞', '🐢', '🐍', '🐙', '🦑', '🦀', '🐬', '🐳', '🐟', '🐠', '🐡', '🌸', '🌺', '🌻', '🌹', '🌷', '🌱', '🌲', '🌳', '🍀', '🍁', '🍂']
+  },
+  {
+    key: 'food',
+    label: '美食',
+    items: ['🍎', '🍊', '🍋', '🍌', '🍉', '🍇', '🍓', '🍒', '🍑', '🥭', '🍍', '🥥', '🥝', '🍅', '🥑', '🥕', '🌽', '🌶️', '🥒', '🥬', '🥦', '🍄', '🥜', '🍞', '🥐', '🥖', '🥞', '🧀', '🍖', '🍗', '🥩', '🥓', '🍔', '🍟', '🍕', '🌭', '🥪', '🌮', '🌯', '🥗', '🍿', '🍦', '🍰', '🎂', '🍫', '🍬', '🍭', '🍩', '🍪', '☕', '🍵', '🥤', '🍺', '🍻', '🍷', '🥂']
+  },
+  {
+    key: 'activity',
+    label: '活动',
+    items: ['⚽', '🏀', '🏈', '⚾', '🎾', '🏐', '🏉', '🎱', '🏓', '🏸', '🥊', '🎮', '🕹️', '🎯', '🎲', '🧩', '🎨', '🎬', '🎤', '🎧', '🎵', '🎶', '🎹', '🥁', '🎸', '🎻', '🏆', '🥇', '🥈', '🥉', '🏅', '🎁', '🎈', '🎊', '🎃', '🎄']
+  },
+  {
+    key: 'symbol',
+    label: '符号',
+    items: ['✅', '❌', '⭕', '❗', '❓', '💯', '🔥', '⭐', '🌟', '✨', '⚡', '💥', '💫', '💦', '💨', '💤', '💢', '💬', '💭', '⏰', '⌛', '⚠️', '♻️', '➕', '➖', '➗', '✖️', '🔝', '🔴', '🟠', '🟡', '🟢', '🔵', '🟣', '⚫', '⚪']
+  }
+];
+
+var COMMENT_KAOMOJI = [
+  '( ゜- ゜)つロ',
+  '_(:з」∠)_',
+  '（⌒▽⌒）',
+  '（￣▽￣）',
+  '⌓‿⌓',
+  '(=・ω・=)',
+  '(*°▽°*)八(*°▽°*)♪',
+  '✿ヽ(°▽°)ノ✿',
+  '(¦3【▓▓】',
+  '눈_눈',
+  '(ಡωಡ)',
+  '_(≧∇≦」∠)_',
+  '━━━∑(ﾟ□ﾟ*川━',
+  '(｀・ω・´)',
+  '(￣3￣)',
+  '✧(≖ ◡ ≖✿)',
+  '(･∀･)',
+  '(〜￣△￣)〜',
+  '→_→',
+  '(°∀°)ﾉ',
+  '╮(￣▽￣)╭',
+  '( ´_ゝ｀)',
+  '←_←',
+  '(;¬_¬)',
+  '(ﾟДﾟ≡ﾟдﾟ)!?',
+  '( ´･･)ﾉ(._.`)',
+  'Σ(ﾟдﾟ;)',
+  'Σ( ￣□￣||)<',
+  '(´；ω；`)',
+  '（/TДT)/',
+  '(^・ω・^)',
+  '(｡･ω･｡)',
+  '(●￣(ｴ)￣●)',
+  'ε=ε=(ノ≧∇≦)ノ',
+  '(´･_･`)',
+  '(-_-#)',
+  '（￣へ￣）',
+  '(￣ε(#￣) Σ',
+  '(╯°口°)╯(┴—┴',
+  'ヽ(`Д´)ﾉ',
+  '("▔□▔)/',
+  '(º﹃º )',
+  '(๑>؂<๑）',
+  '｡ﾟ(ﾟ´Д｀)ﾟ｡',
+  '(∂ω∂)',
+  '(┯_┯)',
+  '(・ω< )★',
+  '( ๑ˊ•̥▵•)੭₎₎',
+  '¥ㄟ(´･ᴗ･`)ノ¥',
+  'Σ_(꒪ཀ꒪」∠)_',
+  '٩(๛ ˘ ³˘)۶❤',
+  '(๑‾᷅^‾᷅๑)'
+];
+
+const CommentEmojiManager = {
+  form: null,
+  panel: null,
+  trigger: null,
+  textarea: null,
+  outsideBound: false,
+  escapeBound: false,
+  owoCache: {},
+
+  init() {
+    this.form = Utils.$('#comment-form');
+    this.panel = Utils.$('#comment-emoji-panel');
+    this.trigger = Utils.$('#comment-emoji-trigger');
+    this.textarea = Utils.$('#comment-form-textarea');
+    if (!this.form || !this.panel || !this.trigger) {
+      this.form = null;
+      this.panel = null;
+      this.trigger = null;
+      return;
+    }
+    this._bindTrigger();
+    this._bindPanel();
+    this._bindOutside();
+    this._bindEscape();
+  },
+
+  _bindTrigger() {
+    var trigger = this.trigger;
+    var oldHandler = trigger._emojiTriggerHandler;
+    if (oldHandler) {
+      Utils.off(trigger, 'click', oldHandler);
+    }
+    var handler = function (e) {
+      e.preventDefault();
+      this._togglePanel();
+    }.bind(this);
+    trigger._emojiTriggerHandler = handler;
+    Utils.on(trigger, 'click', handler);
+  },
+
+  _bindPanel() {
+    var panel = this.panel;
+    var oldHandler = panel._emojiClickHandler;
+    if (oldHandler) {
+      Utils.off(panel, 'click', oldHandler);
+    }
+    var handler = function (e) {
+      var target = e.target;
+      if (!target || !target.closest) return;
+      var tab = target.closest('.comment-emoji-tab');
+      if (tab && panel.contains(tab)) {
+        e.preventDefault();
+        this._switchTab(tab.getAttribute('data-tab'));
+        return;
+      }
+      var cat = target.closest('.comment-emoji-cat');
+      if (cat && panel.contains(cat)) {
+        e.preventDefault();
+        this._renderEmojiCategory(cat.getAttribute('data-cat'));
+        return;
+      }
+      var emojiBtn = target.closest('.comment-emoji-item');
+      if (emojiBtn && panel.contains(emojiBtn)) {
+        e.preventDefault();
+        this._insert(emojiBtn.getAttribute('data-emoji') || '');
+        this._togglePanel(false);
+        return;
+      }
+      var kaomojiBtn = target.closest('.comment-kaomoji-item');
+      if (kaomojiBtn && panel.contains(kaomojiBtn)) {
+        e.preventDefault();
+        this._insert(kaomojiBtn.getAttribute('data-kaomoji') || '');
+        this._togglePanel(false);
+        return;
+      }
+      var folderBtn = target.closest('.comment-owo-folder');
+      if (folderBtn && panel.contains(folderBtn)) {
+        e.preventDefault();
+        this._switchOwoFolder(folderBtn.getAttribute('data-folder'));
+        return;
+      }
+      var owoBtn = target.closest('.comment-owo-item');
+      if (owoBtn && panel.contains(owoBtn)) {
+        e.preventDefault();
+        var shortcode = owoBtn.getAttribute('data-owo') || '';
+        if (!shortcode) return;
+        this._insert(shortcode);
+        this._togglePanel(false);
+        return;
+      }
+    }.bind(this);
+    panel._emojiClickHandler = handler;
+    Utils.on(panel, 'click', handler);
+  },
+
+  _bindOutside() {
+    if (this.outsideBound) return;
+    this.outsideBound = true;
+    Utils.on(document, 'click', function (e) {
+      if (!this.panel || this.panel.hidden) return;
+      if (e.target && e.target.closest && e.target.closest('.comment-emoji-picker')) return;
+      this._togglePanel(false);
+    }.bind(this));
+  },
+
+  _bindEscape() {
+    if (this.escapeBound) return;
+    this.escapeBound = true;
+    Utils.on(document, 'keydown', function (e) {
+      if (e.key !== 'Escape' || !this.panel || this.panel.hidden) return;
+      this._togglePanel(false);
+      if (this.trigger) {
+        this.trigger.focus();
+      }
+    }.bind(this));
+  },
+
+  _togglePanel(open) {
+    if (!this.panel || !this.trigger) return;
+    var willOpen = typeof open === 'boolean' ? open : this.panel.hidden;
+    if (willOpen) {
+      this.panel.hidden = false;
+      this.trigger.setAttribute('aria-expanded', 'true');
+      var activeTab = this.panel.querySelector('.comment-emoji-tab.active');
+      var tabName = activeTab ? activeTab.getAttribute('data-tab') : 'emoji';
+      if (tabName === 'kaomoji') {
+        this._ensureKaomoji();
+      } else if (tabName === 'owo') {
+        this._ensureOwo();
+      } else if (tabName === 'emoji') {
+        this._ensureEmoji();
+      }
+    } else {
+      this.panel.hidden = true;
+      this.trigger.setAttribute('aria-expanded', 'false');
+    }
+  },
+
+  _switchTab(name) {
+    var panel = this.panel;
+    if (!panel) return;
+    Utils.$$('.comment-emoji-tab', panel).forEach(function (tab) {
+      var active = tab.getAttribute('data-tab') === name;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    Utils.$$('.comment-emoji-pane', panel).forEach(function (pane) {
+      pane.hidden = pane.getAttribute('data-pane') !== name;
+    });
+    if (name === 'emoji') {
+      this._ensureEmoji();
+    } else if (name === 'kaomoji') {
+      this._ensureKaomoji();
+    } else if (name === 'owo') {
+      this._ensureOwo();
+    }
+  },
+
+  _ensureEmoji() {
+    var panel = this.panel;
+    if (!panel || panel._emojiCatsBuilt) return;
+    var catsWrap = panel.querySelector('.comment-emoji-cats');
+    var grid = panel.querySelector('.comment-emoji-grid');
+    if (!catsWrap || !grid) return;
+    panel._emojiCatsBuilt = true;
+    var frag = document.createDocumentFragment();
+    COMMENT_EMOJI_CATEGORIES.forEach(function (cat, index) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comment-emoji-cat' + (index === 0 ? ' active' : '');
+      btn.setAttribute('data-cat', cat.key);
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
+      btn.textContent = cat.label;
+      frag.appendChild(btn);
+    });
+    catsWrap.appendChild(frag);
+    this._renderEmojiCategory(COMMENT_EMOJI_CATEGORIES[0].key);
+  },
+
+  _renderEmojiCategory(key) {
+    var panel = this.panel;
+    if (!panel) return;
+    var grid = panel.querySelector('.comment-emoji-grid');
+    if (!grid) return;
+    var cat = null;
+    for (var i = 0; i < COMMENT_EMOJI_CATEGORIES.length; i++) {
+      if (COMMENT_EMOJI_CATEGORIES[i].key === key) {
+        cat = COMMENT_EMOJI_CATEGORIES[i];
+        break;
+      }
+    }
+    if (!cat) {
+      cat = COMMENT_EMOJI_CATEGORIES[0];
+    }
+    panel._activeEmojiCat = cat.key;
+    Utils.$$('.comment-emoji-cat', panel).forEach(function (btn) {
+      var active = btn.getAttribute('data-cat') === cat.key;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    grid.innerHTML = '';
+    var frag = document.createDocumentFragment();
+    cat.items.forEach(function (emoji) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comment-emoji-item';
+      btn.setAttribute('data-emoji', emoji);
+      btn.setAttribute('title', emoji);
+      btn.setAttribute('aria-label', emoji);
+      btn.textContent = emoji;
+      frag.appendChild(btn);
+    });
+    grid.appendChild(frag);
+  },
+
+  _ensureKaomoji() {
+    var panel = this.panel;
+    if (!panel || panel._kaomojiBuilt) return;
+    var list = panel.querySelector('.comment-kaomoji-list');
+    if (!list) return;
+    panel._kaomojiBuilt = true;
+    var frag = document.createDocumentFragment();
+    COMMENT_KAOMOJI.forEach(function (kaomoji) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comment-kaomoji-item';
+      btn.setAttribute('data-kaomoji', kaomoji);
+      btn.setAttribute('title', kaomoji);
+      btn.textContent = kaomoji;
+      frag.appendChild(btn);
+    });
+    list.appendChild(frag);
+  },
+
+  _ensureOwo() {
+    var panel = this.panel;
+    if (!panel || panel._owoBuilt) return;
+    var foldersWrap = panel.querySelector('.comment-owo-folders');
+    var grid = panel.querySelector('.comment-owo-grid');
+    if (!foldersWrap || !grid) return;
+    var apiUrl = panel.getAttribute('data-owo-api') || '';
+    if (!apiUrl) {
+      panel._owoBuilt = true;
+      this._renderOwoMessage(panel, '未配置表情数据');
+      return;
+    }
+    if (this.owoCache[apiUrl]) {
+      panel._owoBuilt = true;
+      this._renderOwo(panel, this.owoCache[apiUrl]);
+      return;
+    }
+    panel._owoBuilt = true;
+    this._renderOwoMessage(panel, '加载中...');
+    var self = this;
+    fetch(apiUrl, { credentials: 'same-origin' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('Invalid OwO data');
+        }
+        self.owoCache[apiUrl] = data;
+        if (self.panel !== panel) return;
+        self._renderOwo(panel, data);
+      })
+      .catch(function () {
+        if (self.panel !== panel) return;
+        panel._owoBuilt = false;
+        self._renderOwoMessage(panel, '表情加载失败，请重试');
+      });
+  },
+
+  _renderOwo(panel, data) {
+    var foldersWrap = panel.querySelector('.comment-owo-folders');
+    if (!foldersWrap) return;
+    var folders = Object.keys(data);
+    foldersWrap.innerHTML = '';
+    if (!folders.length) {
+      panel._owoData = {};
+      this._renderOwoMessage(panel, '暂无可用表情');
+      return;
+    }
+    var frag = document.createDocumentFragment();
+    folders.forEach(function (folder, index) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comment-owo-folder' + (index === 0 ? ' active' : '');
+      btn.setAttribute('data-folder', folder);
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
+      btn.textContent = folder;
+      frag.appendChild(btn);
+    });
+    foldersWrap.appendChild(frag);
+    panel._owoData = data;
+    this._renderOwoFolder(folders[0], panel);
+  },
+
+  _renderOwoFolder(folder, panel) {
+    panel = panel || this.panel;
+    if (!panel) return;
+    var data = panel._owoData;
+    if (!data || !data[folder]) return;
+    var pkg = data[folder];
+    var items = pkg && Array.isArray(pkg.container) ? pkg.container : [];
+    var type = pkg && pkg.type ? pkg.type : 'image';
+    Utils.$$('.comment-owo-folder', panel).forEach(function (btn) {
+      var active = btn.getAttribute('data-folder') === folder;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    var grid = panel.querySelector('.comment-owo-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    if (!items.length) {
+      this._renderOwoMessage(panel, '暂无可用表情');
+      return;
+    }
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      if (!item || typeof item !== 'object') continue;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comment-owo-item';
+      var text = item.text || '';
+      var value = item.data || '';
+      if (type === 'image') {
+        var img = document.createElement('img');
+        img.alt = text;
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.draggable = false;
+        img.referrerPolicy = 'no-referrer';
+        img.src = this._resolveOwoSrc(panel, item);
+        btn.appendChild(img);
+        if (!value) {
+          value = text ? '::(' + text + ')' : '';
+        }
+      } else {
+        btn.textContent = item.icon || text;
+        value = item.icon || text;
+      }
+      if (!value) continue;
+      btn.setAttribute('data-owo', value);
+      btn.setAttribute('title', text || value);
+      btn.setAttribute('aria-label', text || value);
+      frag.appendChild(btn);
+    }
+    grid.appendChild(frag);
+  },
+
+  _renderOwoMessage(panel, text) {
+    var grid = panel.querySelector('.comment-owo-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    var empty = document.createElement('div');
+    empty.className = 'comment-emoji-empty';
+    empty.textContent = text;
+    grid.appendChild(empty);
+  },
+
+  _getThemeUrl(panel) {
+    var themeUrl = panel.getAttribute('data-theme-url') || '';
+    if (!themeUrl) {
+      var api = panel.getAttribute('data-owo-api') || '';
+      themeUrl = api.replace(/\/libs\/OwoApi\.php(?:\?.*)?$/, '');
+    }
+    return themeUrl.replace(/\/+$/, '');
+  },
+
+  _resolveOwoSrc(panel, item) {
+    if (!item) return '';
+    var icon = '';
+    if (typeof item === 'string') {
+      icon = item;
+    } else {
+      icon = item.icon || item.upyun || '';
+    }
+    var iconPath = String(icon || '');
+    if (!iconPath) return '';
+    if (/^(?:https?:)?\/\//i.test(iconPath) || iconPath.charAt(0) === '/') {
+      return iconPath;
+    }
+    var themeUrl = this._getThemeUrl(panel);
+    return themeUrl + '/' + iconPath.replace(/^\/+/, '');
+  },
+
+  _switchOwoFolder(folder) {
+    this._renderOwoFolder(folder);
+  },
+
+  _insert(text) {
+    if (!text) return;
+    var textarea = Utils.$('#comment-form-textarea') || this.textarea;
+    if (!textarea) return;
+    this.textarea = textarea;
+    var start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
+    var end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : textarea.value.length;
+    var value = textarea.value;
+    textarea.value = value.slice(0, start) + text + value.slice(end);
+    var pos = start + text.length;
+    try {
+      textarea.selectionStart = pos;
+      textarea.selectionEnd = pos;
+    } catch (err) {}
+    textarea.focus();
+    if (typeof Event === 'function') {
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
     }
   }
 };
@@ -1609,7 +2388,20 @@ const SnackbarManager = {
       Utils.once(snackbar, 'animationend', cleanup);
       setTimeout(cleanup, 350);
     };
-    setTimeout(remove, duration);
+    snackbar._hideTimer = setTimeout(remove, duration);
+    return snackbar;
+  },
+
+  /** 立即移除指定 Snackbar（用于页面切换时清理上一页遗留提示） */
+  dismiss(snackbar) {
+    if (!snackbar) return;
+    if (snackbar._hideTimer) {
+      clearTimeout(snackbar._hideTimer);
+      delete snackbar._hideTimer;
+    }
+    if (snackbar.parentNode) {
+      snackbar.parentNode.removeChild(snackbar);
+    }
   }
 };
 
@@ -1793,9 +2585,6 @@ const GitHubCardManager = {
   }
 };
 
-// ============================================================
-// 23. B站卡片管理器
-// ============================================================
 // ============================================================
 // 23. B站卡片管理器
 // ============================================================
@@ -2011,6 +2800,7 @@ const BiliCardManager = {
 const MusicPlayerManager = {
   _current: null,
   _registry: new Set(),
+  _observer: null,
 
   _formatTime(sec) {
     if (!isFinite(sec) || sec < 0) return '--:--';
@@ -2021,10 +2811,15 @@ const MusicPlayerManager = {
 
   init() {
     // PJAX 重新初始化：销毁旧实例以防止内存泄漏
+    if (this._observer) {
+      this._observer.disconnect();
+      this._observer = null;
+    }
     this._destroyAll();
     const cards = Utils.$$('[data-music-player]');
     if (cards.length === 0) return;
     cards.forEach((card) => this._setup(card));
+    this._observeMetadata(cards);
     Utils.on(window, 'beforeunload', () => {
       this._registry.forEach((card) => this._destroy(card));
     });
@@ -2055,11 +2850,12 @@ const MusicPlayerManager = {
       return;
     }
 
+    audio.preload = 'none';
     audio.src = src;
-    audio.preload = audio.preload || 'metadata';
     if (durEl) durEl.textContent = '-:--';
     let dragging = false;
     let dragPercent = 0;
+    let activePointerId = null;
     Utils.on(button, 'click', () => this._toggle(card));
     Utils.on(audio, 'play',           () => {
       this._setState(card, 'is-playing');
@@ -2108,7 +2904,6 @@ const MusicPlayerManager = {
     });
     const updateProgressUI = (ratio) => {
       const pct = (ratio * 100).toFixed(2) + '%';
-      fill.style.width = pct;
       track.style.setProperty('--progress', pct);
       track.setAttribute('aria-valuenow', Math.round(ratio * 100));
       const dur = isFinite(audio.duration) ? audio.duration : 0;
@@ -2116,6 +2911,7 @@ const MusicPlayerManager = {
     };
     const updateProgressFromEvent = (e) => {
       const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return;
       const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
       dragPercent = x / rect.width;
       updateProgressUI(dragPercent);
@@ -2125,25 +2921,36 @@ const MusicPlayerManager = {
         audio.currentTime = dragPercent * audio.duration;
       }
     };
-    Utils.on(track, 'mousedown', (e) => {
-      e.preventDefault();
-      dragging = true;
-      track.style.cursor = 'pointer';
-      track.style.userSelect = 'none';
-      updateProgressFromEvent(e);
-    });
-    Utils.on(document, 'mousemove', (e) => {
-      if (!dragging) return;
-      track.style.cursor = 'pointer';
-      updateProgressFromEvent(e);
-    });
-    Utils.on(document, 'mouseup', () => {
-      if (!dragging) return;
-      dragging = false;
+    const setDragging = (on) => {
+      dragging = on;
+      track.classList.toggle('is-dragging', on);
+    };
+    const endDrag = (e) => {
+      if (!dragging || (e && e.pointerId !== activePointerId)) return;
+      activePointerId = null;
+      setDragging(false);
       applySeek();
-      track.style.cursor = '';
-      track.style.userSelect = '';
+    };
+    Utils.on(track, 'pointerdown', (e) => {
+      if (dragging) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      activePointerId = e.pointerId;
+      try {
+        track.setPointerCapture(e.pointerId);
+      } catch (err) {
+        // 部分环境不支持指针捕获，忽略并继续使用普通事件
+      }
+      setDragging(true);
+      updateProgressFromEvent(e);
     });
+    Utils.on(track, 'pointermove', (e) => {
+      if (!dragging || e.pointerId !== activePointerId) return;
+      updateProgressFromEvent(e);
+    });
+    Utils.on(track, 'pointerup', endDrag);
+    Utils.on(track, 'pointercancel', endDrag);
+    Utils.on(track, 'lostpointercapture', endDrag);
     Utils.on(track, 'click', (e) => {
       if (dragging) return;
       this._seek(card, this._ratioFromEvent(track, e));
@@ -2163,7 +2970,48 @@ const MusicPlayerManager = {
       if (e.key === 'End')        { e.preventDefault(); audio.currentTime = audio.duration; }
     });
     this._registry.add(card);
-    card._musicPlayer = { audio, button, track, fill, curEl, durEl, triedPlay: false, playErrorHandled: false, refreshCount: 0 };
+    card._musicPlayer = { audio, button, track, fill, curEl, durEl, triedPlay: false, playErrorHandled: false, refreshCount: 0, metaRequested: false };
+  },
+
+  /**
+   * 卡片接近视口时再加载音频元数据
+   * 未播放时也能显示总时长与进度条，同时首屏不产生音频请求
+   */
+  _observeMetadata(cards) {
+    if (this._observer) {
+      this._observer.disconnect();
+      this._observer = null;
+    }
+    if (!('IntersectionObserver' in window)) {
+      cards.forEach((card) => this._loadMetadata(card));
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        observer.unobserve(entry.target);
+        this._loadMetadata(entry.target);
+      });
+    }, { rootMargin: '300px 0px', threshold: 0 });
+    this._observer = observer;
+    cards.forEach((card) => {
+      if (!card._musicPlayer || !card.dataset.audio) return;
+      observer.observe(card);
+    });
+  },
+
+  _loadMetadata(card) {
+    const ref = card._musicPlayer;
+    if (!ref || ref.metaRequested || !card.dataset.audio) return;
+    ref.metaRequested = true;
+    const audio = ref.audio;
+    if (audio.readyState >= 1) return;
+    audio.preload = 'metadata';
+    try {
+      audio.load();
+    } catch (e) {
+      // 忽略元数据加载异常
+    }
   },
 
   _safeRatio(cur, dur) {
@@ -2181,7 +3029,6 @@ const MusicPlayerManager = {
     const ref = card._musicPlayer;
     if (!ref) return;
     const pct = (ratio * 100).toFixed(2) + '%';
-    ref.fill.style.width = pct;
     ref.track.style.setProperty('--progress', pct);
     ref.track.setAttribute('aria-valuenow', Math.round(ratio * 100));
     if (ref.curEl) ref.curEl.textContent = this._formatTime(ratio * (ref.audio.duration || 0));
@@ -2207,6 +3054,7 @@ const MusicPlayerManager = {
     if (!ref) return;
     ref.triedPlay = true;
     ref.playErrorHandled = false;
+    ref.metaRequested = true;
     const p = ref.audio.play();
     if (p && typeof p.catch === 'function') {
       p.catch(() => {
@@ -2354,15 +3202,19 @@ const ArchiveSortManager = {
   btn: null,
   dropdown: null,
   toolbar: null,
+  postsTab: null,
   _clickHandler: null,
+  _btnKeyHandler: null,
+  _tabClickHandler: null,
   _docClickHandler: null,
   _docKeyHandler: null,
 
   init() {
     this._unbindEvents();
-    this.btn = Utils.$('#archive-sort-btn');
-    this.dropdown = Utils.$('#archive-sort-dropdown');
-    this.toolbar = Utils.$('.archive-toolbar');
+    this.btn = Utils.$('#archive-sort-btn') || Utils.$('#author-sort-btn');
+    this.dropdown = Utils.$('#archive-sort-dropdown') || Utils.$('#author-sort-panel');
+    this.toolbar = Utils.$('.archive-toolbar') || Utils.$('.author-tabs[data-sort]');
+    this.postsTab = Utils.$('.author-tabs .tab[data-tab="posts"]');
     if (!this.btn || !this.dropdown) return;
     this._bindEvents();
     this._syncPagination();
@@ -2370,6 +3222,22 @@ const ArchiveSortManager = {
 
   _bindEvents() {
     this._clickHandler = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._toggle();
+    };
+    this._btnKeyHandler = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._toggle();
+      }
+    };
+    this._tabClickHandler = (e) => {
+      const tab = this.postsTab;
+      if (!tab) return;
+      if (e.target && e.target.closest && e.target.closest('#author-sort-btn')) return;
+      if (!tab.classList.contains('is-active')) return;
       e.stopPropagation();
       this._toggle();
     };
@@ -2379,6 +3247,8 @@ const ArchiveSortManager = {
     };
 
     Utils.on(this.btn, 'click', this._clickHandler);
+    Utils.on(this.btn, 'keydown', this._btnKeyHandler);
+    if (this.postsTab) Utils.on(this.postsTab, 'click', this._tabClickHandler);
     Utils.on(document, 'click', this._docClickHandler);
     Utils.on(document, 'keydown', this._docKeyHandler);
   },
@@ -2387,6 +3257,14 @@ const ArchiveSortManager = {
     if (this._clickHandler) {
       if (this.btn) Utils.off(this.btn, 'click', this._clickHandler);
       this._clickHandler = null;
+    }
+    if (this._btnKeyHandler) {
+      if (this.btn) Utils.off(this.btn, 'keydown', this._btnKeyHandler);
+      this._btnKeyHandler = null;
+    }
+    if (this._tabClickHandler) {
+      if (this.postsTab) Utils.off(this.postsTab, 'click', this._tabClickHandler);
+      this._tabClickHandler = null;
     }
     if (this._docClickHandler) {
       Utils.off(document, 'click', this._docClickHandler);
@@ -2432,6 +3310,60 @@ const ArchiveSortManager = {
         // ignore malformed URLs
       }
     });
+  }
+};
+
+// ============================================================
+// 26.5 归档页年份导航管理器
+// ============================================================
+const ArchivesNavManager = {
+  _scrollHandler: null,
+  _chips: [],
+  _sections: [],
+
+  init() {
+    this._unbindEvents();
+    this._chips = Utils.$$('.archives-year-chip');
+    if (this._chips.length === 0) return;
+
+    this._sections = [];
+    this._chips.forEach((chip) => {
+      const href = chip.getAttribute('href') || '';
+      if (href.charAt(0) !== '#') return;
+      const el = document.getElementById(href.slice(1));
+      if (el) this._sections.push({ chip, el });
+    });
+    if (this._sections.length === 0) return;
+
+    this._scrollHandler = () => this._update();
+    Utils.on(window, 'scroll', this._scrollHandler, { passive: true });
+    this._update();
+  },
+
+  _unbindEvents() {
+    if (this._scrollHandler) {
+      Utils.off(window, 'scroll', this._scrollHandler);
+      this._scrollHandler = null;
+    }
+  },
+
+  _update() {
+    if (this._sections.length === 0) return;
+    const doc = document.documentElement;
+    const atBottom = window.innerHeight + window.scrollY >= doc.scrollHeight - 4;
+    let current = this._sections[0];
+    if (atBottom) {
+      /* 页面已滚动到底部时，最后一年可能无法到达顶部阈值，直接高亮最后一年 */
+      current = this._sections[this._sections.length - 1];
+    } else {
+      this._sections.forEach((item) => {
+        if (item.el.getBoundingClientRect().top <= 120) {
+          current = item;
+        }
+      });
+    }
+    this._chips.forEach((chip) => chip.classList.remove('is-active'));
+    current.chip.classList.add('is-active');
   }
 };
 
@@ -2607,6 +3539,269 @@ const AuthorCommentsManager = {
 };
 
 // ============================================================
+// 作者页媒体（照片 / 视频切换 + 分页 + 自动加载）
+// ============================================================
+const AuthorMediaManager = {
+  _eventsBound: false,
+  _observer: null,
+  _frameObserver: null,
+
+  init() {
+    if (this._observer) {
+      this._observer.disconnect();
+      this._observer = null;
+    }
+    if (this._frameObserver) {
+      this._frameObserver.disconnect();
+      this._frameObserver = null;
+    }
+    const root = Utils.$('[data-author-media]');
+    if (!root) return;
+    this._bindEvents();
+    this._bindObserver();
+    this._observeFrames(root);
+    root.querySelectorAll('[data-media-pane]').forEach((pane) => this._syncUi(pane));
+    const activePane = this._activePane(root);
+    if (activePane) this._observePane(activePane);
+    const panel = root.closest('.tabs-panel');
+    if (panel && panel.classList.contains('is-active')) {
+      this._maybeAutoLoad(root);
+    }
+  },
+
+  _bindEvents() {
+    if (this._eventsBound) return;
+    this._eventsBound = true;
+    // 封面图加载失败（如 B 站接口受限）时隐藏图片，露出视频占位背景
+    Utils.on(document, 'error', (e) => {
+      const target = e.target;
+      if (!target || target.tagName !== 'IMG') return;
+      if (!target.closest || !target.closest('.author-media-thumb')) return;
+      target.style.display = 'none';
+    }, true);
+    Utils.on(document, 'click', (e) => {
+      if (!e.target || !e.target.closest) return;
+      const subtab = e.target.closest('[data-media-subtab]');
+      if (subtab) {
+        e.preventDefault();
+        const root = subtab.closest('[data-author-media]');
+        if (root) this._switchKind(root, subtab.dataset.mediaSubtab === 'video' ? 'video' : 'image');
+        return;
+      }
+      const moreBtn = e.target.closest('[data-media-more]');
+      if (moreBtn) {
+        e.preventDefault();
+        const pane = moreBtn.closest('[data-media-pane]');
+        const root = moreBtn.closest('[data-author-media]');
+        if (pane && root) this._loadNext(pane, root);
+        return;
+      }
+      const mediaTab = e.target.closest('.author-tabs .tab[data-tab="media"]');
+      if (mediaTab) {
+        const group = mediaTab.closest('.author-tabs');
+        const mediaRoot = group ? group.querySelector('[data-author-media]') : null;
+        if (mediaRoot) {
+          setTimeout(() => this._maybeAutoLoad(mediaRoot), 0);
+        }
+      }
+    });
+  },
+
+  _bindObserver() {
+    if (typeof IntersectionObserver === 'undefined') return;
+    this._observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const pane = entry.target.closest('[data-media-pane]');
+        const root = pane ? pane.closest('[data-author-media]') : null;
+        if (pane && root && this._activePane(root) === pane) {
+          this._maybeAutoLoad(root);
+        }
+      });
+    }, { rootMargin: '400px 0px' });
+  },
+
+  _observeFrames(scope) {
+    if (!scope) return;
+    const frames = Array.from(scope.querySelectorAll('video.author-media-video-frame[data-src]'));
+    if (!frames.length) return;
+    const load = (video) => {
+      const src = video.dataset.src;
+      if (!src) return;
+      video.removeAttribute('data-src');
+      video.src = src;
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      frames.forEach(load);
+      return;
+    }
+    if (!this._frameObserver) {
+      this._frameObserver = new IntersectionObserver((entries, obs) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          obs.unobserve(entry.target);
+          load(entry.target);
+        });
+      }, { rootMargin: '200px 0px' });
+    }
+    frames.forEach((video) => this._frameObserver.observe(video));
+  },
+
+  _observePane(pane) {
+    if (!this._observer || !pane) return;
+    const sentinel = pane.querySelector('[data-media-sentinel]');
+    if (!sentinel) return;
+    this._observer.disconnect();
+    this._observer.observe(sentinel);
+  },
+
+  _activePane(root) {
+    return root.querySelector('[data-media-pane]:not([hidden])');
+  },
+
+  _getState(pane) {
+    if (!pane._xproMediaState) {
+      const page = parseInt(pane.dataset.page, 10);
+      const pages = parseInt(pane.dataset.pages, 10);
+      const total = parseInt(pane.dataset.total, 10);
+      pane._xproMediaState = {
+        page: Number.isFinite(page) ? page : 0,
+        pages: Number.isFinite(pages) ? pages : 0,
+        total: Number.isFinite(total) ? total : 0,
+        loaded: pane.dataset.loaded === '1',
+        loading: false
+      };
+    }
+    return pane._xproMediaState;
+  },
+
+  _switchKind(root, kind) {
+    root.dataset.kind = kind;
+    root.querySelectorAll('[data-media-subtab]').forEach((btn) => {
+      const active = btn.dataset.mediaSubtab === kind;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    root.querySelectorAll('[data-media-pane]').forEach((pane) => {
+      const active = pane.dataset.mediaPane === kind;
+      pane.hidden = !active;
+      pane.classList.toggle('is-active', active);
+    });
+    const pane = root.querySelector('[data-media-pane="' + kind + '"]');
+    if (!pane) return;
+    this._observePane(pane);
+    const st = this._getState(pane);
+    if (!st.loaded && st.total > 0) {
+      this._loadPage(pane, root, 1);
+    } else {
+      this._maybeAutoLoad(root);
+    }
+  },
+
+  _maybeAutoLoad(root) {
+    const pane = this._activePane(root);
+    if (!pane) return;
+    const panel = root.closest('.tabs-panel');
+    if (panel && !panel.classList.contains('is-active')) return;
+    const st = this._getState(pane);
+    if (st.loading || !st.loaded || st.page >= st.pages) return;
+    const sentinel = pane.querySelector('[data-media-sentinel]');
+    if (!sentinel) return;
+    const rect = sentinel.getBoundingClientRect();
+    if (rect.top <= window.innerHeight + 400) {
+      this._loadNext(pane, root);
+    }
+  },
+
+  _loadNext(pane, root) {
+    const st = this._getState(pane);
+    if (st.loading || st.page >= st.pages) return;
+    this._loadPage(pane, root, st.page + 1);
+  },
+
+  _loadPage(pane, root, page) {
+    const st = this._getState(pane);
+    if (st.loading) return;
+    const baseUrl = root.dataset.url || '';
+    if (!baseUrl) return;
+    const kind = pane.dataset.mediaPane === 'video' ? 'video' : 'image';
+    st.loading = true;
+    this._setLoading(pane, true);
+    const sep = baseUrl.indexOf('?') === -1 ? '?' : '&';
+    const url = baseUrl + sep + 'xpro_ajax=media&mtype=' + kind + '&mpage=' + page;
+    fetch(url, {
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
+      .then((data) => {
+        if (!data || !data.ok) throw new Error('Invalid media response');
+        const grid = pane.querySelector('[data-media-grid]');
+        if (grid) {
+          if (page === 1) {
+            grid.innerHTML = '';
+          }
+          if (data.html) {
+            const temp = document.createElement('div');
+            temp.innerHTML = data.html;
+            const frag = document.createDocumentFragment();
+            while (temp.firstChild) frag.appendChild(temp.firstChild);
+            grid.appendChild(frag);
+          }
+          this._observeFrames(grid);
+        }
+        st.page = parseInt(data.page, 10) || page;
+        st.pages = parseInt(data.pages, 10) || st.page;
+        st.total = parseInt(data.total, 10) || st.total;
+        st.loaded = true;
+        st.loading = false;
+        pane.dataset.loaded = '1';
+        pane.dataset.page = String(st.page);
+        pane.dataset.pages = String(st.pages);
+        pane.dataset.total = String(st.total);
+        this._setLoading(pane, false);
+        this._syncUi(pane);
+        this._maybeAutoLoad(root);
+      })
+      .catch((err) => {
+        console.error('[AuthorMediaManager] Load failed:', err);
+        st.loading = false;
+        this._setLoading(pane, false);
+        if (typeof SnackbarManager !== 'undefined') {
+          SnackbarManager.show('媒体加载失败，请稍后重试', 'danger');
+        }
+      });
+  },
+
+  _setLoading(pane, loading) {
+    const btn = pane.querySelector('[data-media-more]');
+    if (!btn) return;
+    btn.disabled = loading;
+    btn.classList.toggle('is-loading', loading);
+  },
+
+  _syncUi(pane) {
+    const st = this._getState(pane);
+    const btn = pane.querySelector('[data-media-more]');
+    const empty = pane.querySelector('[data-media-empty]');
+    const hasMore = st.loaded && st.page < st.pages;
+    if (btn) {
+      btn.hidden = !hasMore;
+      if (!hasMore) {
+        btn.disabled = false;
+        btn.classList.remove('is-loading');
+      }
+    }
+    if (empty) {
+      empty.hidden = st.total > 0;
+    }
+  }
+};
+
+// ============================================================
 // 文章卡片：点击空白处通过 PJAX 加载进入文章
 // ============================================================
 const ArticleCardManager = {
@@ -2620,7 +3815,7 @@ const ArticleCardManager = {
       if (!e.target || !e.target.closest) return;
       // 交互元素（链接/按钮/图库）不拦截，保持原有行为
       if (e.target.closest('a, button')) return;
-      const card = e.target.closest('.card[data-href], .comment-item[data-href]');
+      const card = e.target.closest('.card[data-href], .rc-item[data-href]');
       if (!card) return;
       // 修饰键或非左键点击不处理
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -2685,12 +3880,1804 @@ const CardLinkManager = {
 };
 
 // ============================================================
+// 视频卡片管理器（H5 Video.js 10 / iframe 自动识别，按需加载）
+// ============================================================
+const VideoCardManager = {
+  _videojsPromise: null,
+  _hlsPromise: null,
+  _observer: null,
+
+  /**
+   * 解析 Video.js 资源目录：优先后台配置（本地 / CDN），否则回退到主题本地目录
+   */
+  _base() {
+    let base = window.VIDEOJS_BASE || '';
+    if (!base) {
+      const script = document.querySelector('script[src*="assets/js/script.js"]');
+      base = script ? new URL('./videojs/', script.src).href : 'assets/js/videojs/';
+    }
+    return base.endsWith('/') ? base : base + '/';
+  },
+
+  /**
+   * 生成外链视频代理地址（处理防盗链 Referer 校验的直链）
+   */
+  _buildProxyUrl(src) {
+    let api = window.VIDEO_PROXY_API || '';
+    if (!api) {
+      const base = this._base();
+      const match = base.match(/^https?:\/\/.+\/(assets\/js\/videojs\/)$/);
+      if (match) {
+        api = base.slice(0, -match[1].length) + 'libs/VideoProxy.php';
+      }
+    }
+    if (!api) return '';
+    return api + (api.indexOf('?') === -1 ? '?' : '&') + 'url=' + encodeURIComponent(src);
+  },
+
+  /**
+   * 已知存在防盗链校验的直链域名，直接走代理
+   */
+  _needsProxy(src) {
+    try {
+      const host = new URL(src, window.location.href).hostname.toLowerCase();
+      return /(^|\.)(?:ixigua|ixiguavideo|douyin|douyinvod|zijieapi)\.com$/.test(host);
+    } catch (e) {
+      return false;
+    }
+  },
+
+  /**
+   * 加载单个 Video.js 模块
+   */
+  _loadModule(path) {
+    const base = this._base();
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.type = 'module';
+      script.src = base + path;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        script.remove();
+        reject(new Error('模块加载失败：' + script.src));
+      };
+      document.head.appendChild(script);
+    });
+  },
+
+  /**
+   * 按需加载 Video.js 10（H5 视频卡片进入视口前 600px 时才调用，异步加载不阻塞首屏）
+   */
+  _loadVideoJs() {
+    if (!this._videojsPromise) {
+      this._videojsPromise = this._loadModule('locales/zh-CN.js')
+        .then(() => this._loadModule('video.js'))
+        .catch((err) => {
+          this._videojsPromise = null;
+          throw err;
+        });
+    }
+    return this._videojsPromise;
+  },
+
+  /**
+   * 按需加载 HLS 媒体元素（m3u8 使用 hls.js 引擎，兼容 TS 分片；SPF 轻量引擎不支持 TS 音频格式）
+   */
+  _loadHls() {
+    if (!this._hlsPromise) {
+      this._hlsPromise = this._loadModule('media/hlsjs-video.js').catch((err) => {
+        this._hlsPromise = null;
+        throw err;
+      });
+    }
+    return this._hlsPromise;
+  },
+
+  init() {
+    if (this._observer) {
+      this._observer.disconnect();
+      this._observer = null;
+    }
+    // 点击外链播放器内区域时焦点会进入 iframe（window 失焦，activeElement 变为 iframe），借此互斥暂停其它卡片
+    if (!this._frameFocusBound) {
+      this._frameFocusBound = true;
+      Utils.on(window, 'blur', () => {
+        const active = document.activeElement;
+        if (!active || !active.classList || !active.classList.contains('video-card-frame-el')) return;
+        const card = active.closest('.video-card[data-video-card]');
+        if (!card) return;
+        card.dataset.videoInteracted = '1';
+        this._pauseOtherCards(card);
+      });
+    }
+    const cards = Utils.$$('.video-card[data-video-card]');
+    if (!cards.length) return;
+
+    const activate = (card) => {
+      if (!card.isConnected || card.dataset.videoInit === '1') return;
+      card.dataset.videoInit = '1';
+      if (card.querySelector('video-skin')) {
+        let ready = this._loadVideoJs();
+        if (card.querySelector('hlsjs-video')) {
+          ready = ready.then(() => this._loadHls());
+        }
+        ready
+          .then(() => {
+            this._setupH5Card(card);
+          })
+          .catch((err) => {
+            delete card.dataset.videoInit;
+            console.error('[VideoCard] H5 播放器初始化失败:', err);
+          });
+      } else if (card.querySelector('.video-card-frame-el')) {
+        this._setupFrameCard(card);
+        card.dataset.videoReady = '1';
+      }
+    };
+
+    if (!('IntersectionObserver' in window)) {
+      cards.forEach(activate);
+      return;
+    }
+
+    // 进入视口前 600px 即初始化：视频 / iframe / 封面按需加载，同时留出加载提前量
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        observer.unobserve(entry.target);
+        activate(entry.target);
+      });
+    }, { rootMargin: '600px 0px', threshold: 0 });
+    this._observer = observer;
+
+    cards.forEach((card) => {
+      if (card.dataset.videoInit !== '1') {
+        observer.observe(card);
+      }
+    });
+  },
+
+  _setActive(list, active) {
+    list.forEach((btn) => {
+      const on = btn === active;
+      btn.classList.toggle('is-active', on);
+      const role = btn.getAttribute('role');
+      if (role === 'tab') {
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      } else if (btn.hasAttribute('aria-pressed')) {
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    });
+  },
+
+  /**
+   * 暂停除当前卡片外的所有视频卡片（同一页面只允许一个视频播放）
+   */
+  _pauseOtherCards(currentCard) {
+    Utils.$$('.video-card[data-video-card]').forEach((card) => {
+      if (!card || card === currentCard) return;
+      const video = card.querySelector('.video-card-el');
+      if (video && !video.paused) {
+        try {
+          video.pause();
+        } catch (err) {
+          // 忽略媒体元素未就绪时的暂停异常
+        }
+      }
+      const iframe = card.querySelector('.video-card-frame-el');
+      if (iframe) this._pauseFrame(card, iframe);
+    });
+    // 同时暂停 Live Photo（Apple / Motion Photo），保持同一页面仅一个媒体播放
+    if (typeof LivePhotoManager !== 'undefined' && typeof LivePhotoManager.pauseAll === 'function') {
+      LivePhotoManager.pauseAll(currentCard);
+    }
+  },
+
+  /**
+   * 暂停平台外链播放器：YouTube 走 postMessage；哔哩哔哩跨域无法发送暂停指令，交互过后重置外链以停止播放
+   */
+  _pauseFrame(card, iframe) {
+    const src = iframe.getAttribute('src') || '';
+    if (!src) return;
+    if (/youtube(?:-nocookie)?\.com\/embed\//i.test(src)) {
+      try {
+        const win = iframe.contentWindow;
+        if (win) {
+          win.postMessage(
+            JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }),
+            'https://www.youtube-nocookie.com'
+          );
+        }
+      } catch (err) {
+        // 忽略跨域通信异常
+      }
+      return;
+    }
+    if (card.dataset.videoInteracted === '1' && /^https?:\/\/player\.bilibili\.com\//i.test(src)) {
+      delete card.dataset.videoInteracted;
+      try {
+        // 重新设置相同地址刷新外链播放器，使其停止播放并回到初始状态
+        iframe.setAttribute('src', src);
+      } catch (err) {
+        // 忽略
+      }
+    }
+  },
+
+  /**
+   * H5 视频卡片：竖屏识别 + 多集 / 线路切换（切换后保持暂停，不自动播放）
+   */
+  _setupH5Card(card) {
+    const video = card.querySelector('.video-card-el');
+    const stage = card.querySelector('.video-card-stage');
+    const player = card.querySelector('video-player');
+    const iframe = card.querySelector('.video-card-frame-el');
+    const frameStage = iframe ? iframe.closest('.video-card-stage') : null;
+    const nameEl = card.querySelector('.video-card-name');
+    const badge = card.querySelector('.video-card-badge');
+    const episodes = Utils.$$('.video-card-episode', card);
+    const routes = Utils.$$('.video-card-route', card);
+    if (!video || !stage || !player) return;
+
+    let currentEpisode = card.querySelector('.video-card-episode.is-active') || episodes[0] || null;
+    let currentRoute = card.querySelector('.video-card-route.is-active') || routes[0] || null;
+    let loadedSrc = '';
+    let currentSourceKey = '';
+    let proxyAttempted = false;
+    let readyTimer = null;
+
+    // 确定方向与比例后才展示播放器，避免竖屏视频先以 16:9 无圆角贴边状态闪现
+    const markReady = () => {
+      if (card.dataset.videoReady === '1') return;
+      clearTimeout(readyTimer);
+      card.dataset.videoReady = '1';
+    };
+    const applyRatio = (ratio) => {
+      if (!ratio || !isFinite(ratio) || ratio <= 0) return;
+      stage.style.setProperty('--video-ratio', Number(ratio).toFixed(4));
+      stage.classList.toggle('is-portrait', ratio < 1);
+    };
+    const syncOrientation = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        applyRatio(video.videoWidth / video.videoHeight);
+        markReady();
+      }
+    };
+    video.addEventListener('loadedmetadata', syncOrientation);
+    readyTimer = setTimeout(markReady, 2500);
+    if (video.readyState >= 1) syncOrientation();
+
+    const getSrc = (route, episode) => {
+      if (!episode) return video.getAttribute('data-src') || '';
+      if (!route) return episode.getAttribute('data-src') || '';
+      const key = route.getAttribute('data-route') || '';
+      return episode.getAttribute('data-src-' + key) || episode.getAttribute('data-src') || '';
+    };
+
+    const getPoster = (route, episode) => {
+      const fallback = player.getAttribute('data-poster') || '';
+      if (!episode) return fallback;
+      if (!route) return episode.getAttribute('data-poster') || fallback;
+      const key = route.getAttribute('data-route') || '';
+      return episode.getAttribute('data-poster-' + key) || episode.getAttribute('data-poster') || fallback;
+    };
+
+    const syncRouteAvailability = () => {
+      routes.forEach((route) => {
+        route.disabled = !getSrc(route, currentEpisode);
+      });
+    };
+
+    // 封面与视频首帧二选一：显示封面时隐藏视频画面，开始播放/拖动进度后恢复视频
+    const applyPoster = (poster) => {
+      if (poster) {
+        player.setAttribute('poster', poster);
+        card.classList.add('is-poster-visible');
+      } else {
+        player.removeAttribute('poster');
+        card.classList.remove('is-poster-visible');
+      }
+    };
+
+    const revealVideo = () => {
+      card.classList.remove('is-poster-visible');
+    };
+    const handlePlay = () => {
+      revealVideo();
+      this._pauseOtherCards(card);
+    };
+    video.addEventListener('play', handlePlay);
+    video.addEventListener('seeking', revealVideo);
+
+    // 调节音量时显示数值提示（百分比）
+    const volumeTip = document.createElement('div');
+    volumeTip.className = 'video-card-volume-tip';
+    volumeTip.setAttribute('aria-hidden', 'true');
+    stage.appendChild(volumeTip);
+    let volumeTimer = null;
+    let lastVolume = video.muted ? 0 : video.volume;
+    video.addEventListener('volumechange', () => {
+      const currentVolume = video.muted ? 0 : video.volume;
+      if (Math.abs(currentVolume - lastVolume) < 0.001) return;
+      lastVolume = currentVolume;
+      volumeTip.textContent = Math.round(currentVolume * 100) + '%';
+      volumeTip.classList.add('is-visible');
+      clearTimeout(volumeTimer);
+      volumeTimer = setTimeout(() => volumeTip.classList.remove('is-visible'), 1200);
+    });
+
+    const loadVideoSrc = (url) => {
+      loadedSrc = url;
+      video.src = url;
+      if (typeof video.load === 'function') video.load();
+    };
+
+    const applySource = (keepTime) => {
+      const src = getSrc(currentRoute, currentEpisode);
+      if (!src) return;
+
+      // 混合合集：平台链接走 iframe 舞台，本地 / 直链走 H5 舞台
+      if (iframe) {
+        const info = this._parseVideoLink(src);
+        if (info) {
+          if (badge) badge.textContent = info.name;
+          stage.hidden = true;
+          if (frameStage) frameStage.hidden = false;
+          if (!video.paused) {
+            try { video.pause(); } catch (e) { /* 忽略 */ }
+          }
+          const label = currentEpisode ? ' · ' + currentEpisode.textContent.trim() : '';
+          iframe.setAttribute('title', (nameEl ? nameEl.textContent : info.name) + label);
+          if (iframe.getAttribute('src') !== info.url) {
+            iframe.setAttribute('src', info.url);
+          }
+          markReady();
+          return;
+        }
+        if (badge) badge.textContent = '视频';
+        if (frameStage) frameStage.hidden = true;
+        stage.hidden = false;
+        if (iframe.getAttribute('src')) {
+          iframe.removeAttribute('src');
+        }
+      }
+
+      const poster = getPoster(currentRoute, currentEpisode);
+      const prevTime = keepTime ? (video.currentTime || 0) : 0;
+
+      applyPoster(poster);
+      stage.classList.remove('is-portrait');
+
+      if (currentSourceKey !== src) {
+        currentSourceKey = src;
+        proxyAttempted = false;
+        let targetSrc = src;
+        if (video.tagName === 'VIDEO' && this._needsProxy(src)) {
+          const proxy = this._buildProxyUrl(src);
+          if (proxy) {
+            targetSrc = proxy;
+            proxyAttempted = true;
+          }
+        }
+        loadVideoSrc(targetSrc);
+      }
+      if (prevTime > 0) {
+        const restore = () => {
+          video.removeEventListener('loadedmetadata', restore);
+          if (isFinite(video.duration) && prevTime < video.duration) {
+            video.currentTime = prevTime;
+          }
+        };
+        video.addEventListener('loadedmetadata', restore);
+      }
+    };
+
+    // 直链防盗链等导致播放失败时，自动改用服务端代理重试一次
+    const handleMediaError = () => {
+      if (!proxyAttempted && video.tagName === 'VIDEO' && loadedSrc) {
+        const proxy = this._buildProxyUrl(loadedSrc);
+        if (proxy) {
+          proxyAttempted = true;
+          loadVideoSrc(proxy);
+          return;
+        }
+      }
+      markReady();
+    };
+    video.addEventListener('error', handleMediaError);
+
+    const selectEpisode = (episode) => {
+      currentEpisode = episode;
+      this._setActive(episodes, episode);
+      if (currentRoute && !getSrc(currentRoute, episode)) {
+        const available = routes.find((route) => Boolean(getSrc(route, episode)));
+        if (available) currentRoute = available;
+      }
+      syncRouteAvailability();
+      this._setActive(routes, currentRoute);
+      applySource(false);
+    };
+
+    const selectRoute = (route) => {
+      currentRoute = route;
+      this._setActive(routes, route);
+      applySource(true);
+    };
+
+    episodes.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn !== currentEpisode) selectEpisode(btn);
+      });
+    });
+    routes.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!btn.disabled && btn !== currentRoute) selectRoute(btn);
+      });
+    });
+
+    syncRouteAvailability();
+    this._setActive(routes, currentRoute);
+    this._setActive(episodes, currentEpisode);
+    applySource(false);
+
+    // 有封面时可先用封面比例确定方向，封面加载完立刻展示，无需等视频元数据（放在 applySource 之后避免被重置）
+    const initialPoster = getPoster(currentRoute, currentEpisode);
+    if (initialPoster) {
+      const preloader = new Image();
+      preloader.onload = () => {
+        if (video.videoWidth > 0 && video.videoHeight > 0) return;
+        if (preloader.naturalWidth > 0 && preloader.naturalHeight > 0) {
+          applyRatio(preloader.naturalWidth / preloader.naturalHeight);
+          markReady();
+        }
+      };
+      preloader.src = initialPoster;
+    }
+  },
+
+  /**
+   * 生成哔哩哔哩外链播放器地址：关闭自动播放、不默认静音
+   */
+  _buildBilibiliUrl(bvid, aid, page) {
+    const query = [];
+    if (bvid) {
+      query.push('bvid=' + encodeURIComponent(bvid));
+    } else if (aid) {
+      query.push('aid=' + encodeURIComponent(aid));
+    } else {
+      return '';
+    }
+    query.push('page=' + encodeURIComponent(page || '1'));
+    query.push('autoplay=0');
+    query.push('high_quality=1');
+    query.push('muted=0');
+    return 'https://player.bilibili.com/player.html?' + query.join('&');
+  },
+
+  /**
+   * 自动识别哔哩哔哩（bvid / aid）与 YouTube 链接，统一输出不自动播放的嵌入地址
+   */
+  _parseVideoLink(raw) {
+    const input = String(raw || '').trim();
+    if (!input) return null;
+
+    // 直接填写的 BV 号 / av 号
+    const bvOnly = input.match(/^BV[0-9A-Za-z]{10}$/i);
+    if (bvOnly) {
+      return {
+        provider: 'bilibili',
+        name: '哔哩哔哩',
+        url: this._buildBilibiliUrl(bvOnly[0].replace(/^bv/i, 'BV'), '', '1')
+      };
+    }
+    const avOnly = input.match(/^av(\d+)$/i);
+    if (avOnly) {
+      return { provider: 'bilibili', name: '哔哩哔哩', url: this._buildBilibiliUrl('', avOnly[1], '1') };
+    }
+
+    let url;
+    try {
+      url = new URL(input, window.location.href);
+    } catch (err) {
+      return null;
+    }
+    const host = url.hostname.toLowerCase().replace(/^(?:www|m)\./, '');
+
+    // 哔哩哔哩：播放器链接、普通视频页链接、bvid / aid
+    if (host === 'bilibili.com' || host === 'player.bilibili.com') {
+      let bvid = url.searchParams.get('bvid') || '';
+      let aid = url.searchParams.get('aid') || '';
+      if (!bvid) {
+        const bvMatch = url.pathname.match(/BV[0-9A-Za-z]{10}/i);
+        if (bvMatch) bvid = bvMatch[0].replace(/^bv/i, 'BV');
+      }
+      if (!bvid && !aid) {
+        const avMatch = url.pathname.match(/\/av(\d+)/i);
+        if (avMatch) aid = avMatch[1];
+      }
+      if (!bvid && !aid) {
+        const bvLoose = input.match(/BV[0-9A-Za-z]{10}/i);
+        if (bvLoose) bvid = bvLoose[0].replace(/^bv/i, 'BV');
+        const avLoose = input.match(/[?&](?:aid|avid)=(\d+)/i);
+        if (!bvid && avLoose) aid = avLoose[1];
+      }
+      if (bvid || aid) {
+        const page = url.searchParams.get('page') || url.searchParams.get('p') || '1';
+        return { provider: 'bilibili', name: '哔哩哔哩', url: this._buildBilibiliUrl(bvid, aid, page) };
+      }
+      return null;
+    }
+
+    // YouTube：watch / youtu.be / embed / shorts / live 链接
+    if (host === 'youtu.be' || host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      let id = '';
+      if (host === 'youtu.be') {
+        id = url.pathname.split('/')[1] || '';
+      } else if (url.searchParams.get('v')) {
+        id = url.searchParams.get('v');
+      } else {
+        const ytMatch = url.pathname.match(/\/(?:embed|shorts|live|v)\/([\w-]{11})/);
+        if (ytMatch) id = ytMatch[1];
+      }
+      if (/^[\w-]{11}$/.test(id)) {
+        let embedUrl = 'https://www.youtube-nocookie.com/embed/' + id + '?autoplay=0&enablejsapi=1';
+        if (/^https?:$/i.test(window.location.protocol)) {
+          embedUrl += '&origin=' + encodeURIComponent(window.location.origin);
+        }
+        return { provider: 'youtube', name: 'YouTube', url: embedUrl };
+      }
+      return null;
+    }
+
+    return null;
+  },
+
+  /**
+   * iframe 视频卡片：自动识别链接 + 多集 / 线路切换（不自动播放）
+   */
+  _setupFrameCard(card) {
+    const iframe = card.querySelector('.video-card-frame-el');
+    const badge = card.querySelector('.video-card-badge');
+    const nameEl = card.querySelector('.video-card-name');
+    const episodes = Utils.$$('.video-card-episode', card);
+    const routes = Utils.$$('.video-card-route', card);
+    if (!iframe) return;
+
+    let currentEpisode = card.querySelector('.video-card-episode.is-active') || episodes[0] || null;
+    let currentRoute = card.querySelector('.video-card-route.is-active') || routes[0] || null;
+
+    const getUrl = (route, episode) => {
+      if (!episode) return iframe.getAttribute('data-src') || '';
+      if (!route) return episode.getAttribute('data-src') || '';
+      const key = route.getAttribute('data-route') || '';
+      return episode.getAttribute('data-src-' + key) || episode.getAttribute('data-src') || '';
+    };
+
+    const syncRouteAvailability = () => {
+      routes.forEach((route) => {
+        route.disabled = !getUrl(route, currentEpisode);
+      });
+    };
+
+    const applySource = () => {
+      const info = this._parseVideoLink(getUrl(currentRoute, currentEpisode));
+      if (!info) return;
+      card.setAttribute('data-provider', info.provider);
+      if (badge) badge.textContent = info.name;
+      const label = currentEpisode ? ' · ' + currentEpisode.textContent.trim() : '';
+      iframe.setAttribute('title', (nameEl ? nameEl.textContent : info.name) + label);
+      iframe.setAttribute('src', info.url);
+    };
+
+    const selectEpisode = (episode) => {
+      currentEpisode = episode;
+      this._setActive(episodes, episode);
+      if (currentRoute && !getUrl(currentRoute, episode)) {
+        const available = routes.find((route) => Boolean(getUrl(route, episode)));
+        if (available) currentRoute = available;
+      }
+      syncRouteAvailability();
+      this._setActive(routes, currentRoute);
+      applySource();
+    };
+
+    const selectRoute = (route) => {
+      currentRoute = route;
+      this._setActive(routes, route);
+      applySource();
+    };
+
+    episodes.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn !== currentEpisode) selectEpisode(btn);
+      });
+    });
+    routes.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!btn.disabled && btn !== currentRoute) selectRoute(btn);
+      });
+    });
+
+    syncRouteAvailability();
+    this._setActive(routes, currentRoute);
+    this._setActive(episodes, currentEpisode);
+    applySource();
+  }
+};
+
+// ============================================================
+// Live Photo 管理器（Apple Live PhotosKit / Android Motion Photo）
+// ============================================================
+const LivePhotoManager = {
+  _lpkPromise: null,
+  _motionObserver: null,
+  _motionStates: [],
+  _applePlayers: [],
+  _appleAudios: [],
+  _audioUnlockBound: false,
+  _audioHintShown: false,
+  _motionSrcCache: new Map(),
+
+  /**
+   * 读取后台配置的默认静音状态（未配置时默认静音）
+   */
+  _defaultMuted() {
+    return window.LIVEPHOTO_MUTED !== false;
+  },
+
+  init() {
+    this._clearMotionSrcCache();
+    this._pruneDetached();
+    this._bindAudioUnlock();
+    const defaultMuted = this._defaultMuted();
+    this._initApplePlayers(defaultMuted);
+    this._initMotionPhotos(defaultMuted);
+  },
+
+  /**
+   * 首次用户交互时解锁 Apple Live Photo 音频
+   * 浏览器禁止在无任何交互的页面上播放有声媒体，点击 / 按键后悬停即可有声预览
+   */
+  _bindAudioUnlock() {
+    if (this._audioUnlockBound) return;
+    this._audioUnlockBound = true;
+    const unlock = () => this._unlockAppleAudios();
+    document.addEventListener('pointerdown', unlock, true);
+    document.addEventListener('touchstart', unlock, true);
+    document.addEventListener('keydown', unlock, true);
+  },
+
+  _unlockAppleAudios() {
+    this._appleAudios.forEach((entry) => {
+      if (entry.unlocked) return;
+      const audio = entry.audio;
+      if (!audio) return;
+      entry.unlocked = true;
+      try {
+        audio.volume = 0;
+        const promise = audio.play();
+        const done = () => {
+          try {
+            audio.pause();
+            audio.currentTime = 0;
+          } catch (e) { /* 忽略 */ }
+          audio.volume = 1;
+          if (entry.el && entry.el.isPlaying) {
+            try {
+              const t = Number(entry.el.currentTime) || 0;
+              if (isFinite(t) && Math.abs(audio.currentTime - t) > 0.15) {
+                audio.currentTime = t;
+              }
+              const retry = audio.play();
+              if (retry && typeof retry.catch === 'function') retry.catch(() => {});
+            } catch (e) { /* 忽略 */ }
+          }
+        };
+        if (promise && typeof promise.then === 'function') {
+          promise.then(done).catch(() => {
+            audio.volume = 1;
+          });
+        } else {
+          done();
+        }
+      } catch (e) {
+        try { audio.volume = 1; } catch (err) { /* 忽略 */ }
+      }
+    });
+  },
+
+  _showAudioBlockedHint() {
+    if (this._audioHintShown) return;
+    this._audioHintShown = true;
+    if (typeof SnackbarManager !== 'undefined' && typeof SnackbarManager.show === 'function') {
+      SnackbarManager.show('点击页面任意位置后，悬停即可有声播放 Live Photo', 'info', 3000);
+    }
+  },
+
+  /**
+   * 清理已随 Swup / 局部刷新移出 DOM 的旧实例与 Blob URL
+   */
+  _pruneDetached() {
+    if (this._motionObserver) {
+      this._motionObserver.disconnect();
+      this._motionObserver = null;
+    }
+    this._motionStates = this._motionStates.filter((state) => {
+      if (state.el.isConnected) return true;
+      try { state.video.pause(); } catch (e) { /* 忽略 */ }
+      if (state.blobUrl) {
+        try { URL.revokeObjectURL(state.blobUrl); } catch (e) { /* 忽略 */ }
+      }
+      return false;
+    });
+    this._applePlayers = this._applePlayers.filter((el) => el.isConnected);
+    this._appleAudios = this._appleAudios.filter((entry) => {
+      if (entry.el && entry.el.isConnected) return true;
+      const audio = entry.audio;
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        if (typeof audio.load === 'function') audio.load();
+      } catch (e) { /* 忽略 */ }
+      return false;
+    });
+  },
+
+  /**
+   * 按需加载 LivePhotosKit（本地文件或官方 CDN，由后台「Live Photo 脚本来源」决定）
+   */
+  _loadLivePhotosKit() {
+    if (window.LivePhotosKit) return Promise.resolve(window.LivePhotosKit);
+    if (!this._lpkPromise) {
+      this._lpkPromise = new Promise((resolve, reject) => {
+        const src = window.LIVEPHOTOSKIT_SRC || '';
+        if (!src) {
+          reject(new Error('未配置 LivePhotosKit 脚本地址'));
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.setAttribute('data-livephotoskit', '1');
+        script.onload = () => {
+          if (window.LivePhotosKit) {
+            resolve(window.LivePhotosKit);
+          } else {
+            this._lpkPromise = null;
+            script.remove();
+            reject(new Error('LivePhotosKit 初始化失败'));
+          }
+        };
+        script.onerror = () => {
+          this._lpkPromise = null;
+          script.remove();
+          reject(new Error('LivePhotosKit 加载失败：' + src));
+        };
+        document.head.appendChild(script);
+      });
+    }
+    return this._lpkPromise;
+  },
+
+  /**
+   * Apple Live Photo：用 LivePhotosKit 增强所有 [data-live-photo] 元素
+   */
+  _initApplePlayers(defaultMuted) {
+    const players = Utils.$$('.livephoto-player[data-live-photo]');
+    if (!players.length) return;
+    const setup = () => {
+      players.forEach((el) => {
+        if (!el.isConnected) return;
+        if (!el.__isLPKPlayer__ && window.LivePhotosKit && typeof window.LivePhotosKit.augmentElementAsPlayer === 'function') {
+          try {
+            window.LivePhotosKit.augmentElementAsPlayer(el);
+          } catch (err) {
+            console.warn('[LivePhoto] Apple Live Photo 初始化失败:', err);
+            return;
+          }
+        }
+        if (!el.__isLPKPlayer__) return;
+        el.classList.add('is-livephoto-ready');
+        if (this._applePlayers.indexOf(el) === -1) {
+          this._applePlayers.push(el);
+        }
+        this._bindApplePlayer(el, defaultMuted);
+      });
+    };
+    if (window.LivePhotosKit) {
+      setup();
+      return;
+    }
+    this._loadLivePhotosKit().then(setup).catch((err) => {
+      console.warn('[LivePhoto]', err);
+    });
+  },
+
+  /**
+   * Apple Live Photo：播放互斥，并在关闭默认静音时同步播放视频声音
+   * （LivePhotosKit 内部渲染始终静音，这里通过独立 audio 元素补足声音）
+   */
+  _bindApplePlayer(el, defaultMuted) {
+    if (el.dataset.livephotoBound === '1') return;
+    el.dataset.livephotoBound = '1';
+    let audio = null;
+    if (!defaultMuted) {
+      const videoSrc = el.getAttribute('data-video-src') || '';
+      if (videoSrc) {
+        audio = document.createElement('audio');
+        audio.preload = 'auto';
+        audio.src = videoSrc;
+        this._appleAudios.push({ el, audio });
+      }
+    }
+    if (typeof el.observe === 'function') {
+      el.observe('isPlaying', (playing) => {
+        if (playing) {
+          this._pauseOthers(el);
+          if (audio) {
+            try {
+              const t = Number(el.currentTime) || 0;
+              if (isFinite(t) && Math.abs(audio.currentTime - t) > 0.15) {
+                audio.currentTime = t;
+              }
+            } catch (e) { /* 忽略 */ }
+            try {
+              const promise = audio.play();
+              if (promise && typeof promise.catch === 'function') {
+                promise.catch((err) => {
+                  if (err && err.name === 'NotAllowedError') {
+                    this._showAudioBlockedHint();
+                  }
+                });
+              }
+            } catch (e) { /* 忽略 */ }
+          }
+        } else if (audio) {
+          try {
+            audio.pause();
+            audio.currentTime = 0;
+          } catch (e) { /* 忽略 */ }
+        }
+      });
+    }
+    // 桌面端悬停整个播放器即可预览（与 Motion Photo 保持一致）
+    const hasHover = typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover)').matches;
+    if (hasHover) {
+      Utils.on(el, 'mouseenter', () => {
+        try {
+          if (typeof el.play === 'function' && !el.isPlaying) {
+            el.play();
+          }
+        } catch (e) { /* 忽略 */ }
+      });
+      Utils.on(el, 'mouseleave', () => {
+        try {
+          if (typeof el.pause === 'function') {
+            el.pause();
+          }
+        } catch (e) { /* 忽略 */ }
+      });
+    }
+  },
+
+  /**
+   * Android Motion Photo：绑定交互并按需提取内嵌 MP4 视频
+   */
+  _initMotionPhotos(defaultMuted) {
+    const items = Utils.$$('.livephoto-motion[data-live-photo-motion]');
+    if (!items.length) return;
+    const states = [];
+    items.forEach((el) => {
+      let state = el.__livephotoMotion;
+      if (!state) {
+        state = this._setupMotion(el, defaultMuted);
+      }
+      if (!state) return;
+      if (this._motionStates.indexOf(state) === -1) {
+        this._motionStates.push(state);
+      }
+      states.push(state);
+    });
+    if (!states.length) return;
+
+    if (!('IntersectionObserver' in window)) {
+      states.forEach((state) => this._prepareMotion(state));
+      return;
+    }
+    // 进入视口前 600px 再提取内嵌视频，避免首屏集中拉取
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        observer.unobserve(entry.target);
+        const state = entry.target.__livephotoMotion;
+        if (state) this._prepareMotion(state);
+      });
+    }, { rootMargin: '600px 0px', threshold: 0 });
+    this._motionObserver = observer;
+    states.forEach((state) => {
+      if (!state.ready && !state.failed) observer.observe(state.el);
+    });
+  },
+
+  _setupMotion(el, defaultMuted) {
+    const photo = el.querySelector('.livephoto-photo');
+    const video = el.querySelector('.livephoto-video');
+    const muteBtn = el.querySelector('.livephoto-mute');
+    if (!photo || !video) return null;
+    const src = el.getAttribute('data-src') || photo.getAttribute('src') || '';
+    if (!src) return null;
+
+    const state = {
+      el,
+      photo,
+      video,
+      muteBtn,
+      badge: el.querySelector('.livephoto-badge'),
+      src,
+      muted: defaultMuted,
+      ready: false,
+      failed: false,
+      fetching: false,
+      playing: false,
+      wantPlay: false,
+      blobUrl: '',
+      progressRaf: 0
+    };
+    el.__livephotoMotion = state;
+    this._syncMotionMute(state);
+
+    const hasHover = typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover)').matches;
+
+    const start = () => this._startMotion(state);
+    const stop = () => {
+      state.wantPlay = false;
+      this._stopMotion(state);
+    };
+
+    if (hasHover) {
+      Utils.on(el, 'mouseenter', () => {
+        state.wantPlay = true;
+        start();
+      });
+      Utils.on(el, 'mouseleave', stop);
+    }
+    if (muteBtn) {
+      Utils.on(muteBtn, 'click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        state.muted = !state.muted;
+        this._syncMotionMute(state);
+      });
+    }
+    Utils.on(video, 'playing', () => {
+      state.playing = true;
+      el.classList.add('is-playing');
+      this._startMotionProgress(state);
+    });
+    Utils.on(video, 'ended', stop);
+    Utils.on(video, 'error', () => {
+      if (!state.video.getAttribute('src')) return;
+      state.failed = true;
+      state.wantPlay = false;
+      el.classList.add('is-failed');
+      this._stopMotion(state);
+    });
+    return state;
+  },
+
+  _syncMotionMute(state) {
+    state.video.muted = state.muted;
+    if (!state.muteBtn) return;
+    state.muteBtn.classList.toggle('is-muted', state.muted);
+    state.muteBtn.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
+  },
+
+  _startMotion(state) {
+    if (state.failed) return;
+    if (!state.ready) {
+      this._prepareMotion(state);
+      return;
+    }
+    this._pauseOthers(state.el);
+    try { state.video.currentTime = 0; } catch (e) { /* 忽略 */ }
+    state.video.muted = state.muted;
+    const promise = state.video.play();
+    if (promise && typeof promise.catch === 'function') {
+      promise.catch(() => {
+        // 浏览器限制有声自动播放时回退为静音播放
+        if (!state.video.muted) {
+          state.muted = true;
+          this._syncMotionMute(state);
+          const retry = state.video.play();
+          if (retry && typeof retry.catch === 'function') retry.catch(() => {});
+        }
+      });
+    }
+  },
+
+  _stopMotion(state) {
+    state.playing = false;
+    state.wantPlay = false;
+    state.el.classList.remove('is-playing');
+    this._stopMotionProgress(state);
+    if (state.badge) state.badge.style.setProperty('--livephoto-progress', '0');
+    try { state.video.pause(); } catch (e) { /* 忽略 */ }
+    try { state.video.currentTime = 0; } catch (e) { /* 忽略 */ }
+  },
+
+  _startMotionProgress(state) {
+    this._stopMotionProgress(state);
+    const tick = () => {
+      if (!state.playing) return;
+      if (state.badge) {
+        const duration = state.video.duration;
+        const progress = duration > 0 && isFinite(duration) ? Math.max(0, Math.min(1, state.video.currentTime / duration)) : 0;
+        state.badge.style.setProperty('--livephoto-progress', progress.toFixed(3));
+      }
+      state.progressRaf = requestAnimationFrame(tick);
+    };
+    tick();
+  },
+
+  _stopMotionProgress(state) {
+    if (state.progressRaf) {
+      cancelAnimationFrame(state.progressRaf);
+      state.progressRaf = 0;
+    }
+  },
+
+  _prepareMotion(state) {
+    if (state.ready || state.fetching || state.failed) return;
+    state.fetching = true;
+    fetch(state.src)
+      .then((response) => {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.arrayBuffer();
+      })
+      .then((buffer) => {
+        state.fetching = false;
+        if (!state.el.isConnected) return;
+        const blob = this._extractMotionVideo(buffer);
+        if (!blob) throw new Error('未找到内嵌 MP4 视频');
+        state.blobUrl = URL.createObjectURL(blob);
+        state.video.src = state.blobUrl;
+        state.ready = true;
+        try { state.video.load(); } catch (e) { /* 忽略 */ }
+        if (state.wantPlay) this._startMotion(state);
+      })
+      .catch((err) => {
+        state.fetching = false;
+        state.failed = true;
+        state.wantPlay = false;
+        state.el.classList.add('is-failed');
+        console.warn('[LivePhoto] 动态照片视频提取失败：', state.src, err);
+      });
+  },
+
+  /**
+   * 从 Motion Photo 图片字节中定位内嵌 MP4（ISO BMFF ftyp box）并截取为 Blob
+   */
+  _extractMotionVideo(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const len = bytes.length;
+    let firstFtyp = -1;
+    let validStart = -1;
+    for (let i = 0; i < len - 8; i++) {
+      if (bytes[i + 4] === 0x66 && bytes[i + 5] === 0x74 && bytes[i + 6] === 0x79 && bytes[i + 7] === 0x70) {
+        if (firstFtyp < 0) firstFtyp = i;
+        const size = ((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0;
+        if (size >= 12 && i + size <= len) {
+          validStart = i;
+          break;
+        }
+      }
+    }
+    const start = validStart >= 0 ? validStart : firstFtyp;
+    if (start < 0) return null;
+    return new Blob([bytes.subarray(start)], { type: 'video/mp4' });
+  },
+
+  /**
+   * 为灯箱等场景按需解析 Motion Photo 的内嵌视频地址（复用已提取的 Blob 并缓存）
+   */
+  resolveMotionVideoSrc(src) {
+    if (!src) return Promise.reject(new Error('缺少 Live Photo 图片地址'));
+    for (const state of this._motionStates) {
+      if (state.src === src && state.ready && state.blobUrl) {
+        return Promise.resolve(state.blobUrl);
+      }
+    }
+    const cached = this._motionSrcCache.get(src);
+    if (cached) return cached.promise;
+    const entry = { url: '', cancelled: false, promise: null };
+    entry.promise = new Promise((resolve, reject) => {
+      fetch(src)
+        .then((response) => {
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          return response.arrayBuffer();
+        })
+        .then((buffer) => {
+          if (entry.cancelled) throw new Error('已取消');
+          const blob = this._extractMotionVideo(buffer);
+          if (!blob) throw new Error('未找到内嵌 MP4 视频');
+          entry.url = URL.createObjectURL(blob);
+          resolve(entry.url);
+        })
+        .catch((err) => {
+          this._motionSrcCache.delete(src);
+          reject(err);
+        });
+    });
+    this._motionSrcCache.set(src, entry);
+    return entry.promise;
+  },
+
+  _clearMotionSrcCache() {
+    if (!this._motionSrcCache) return;
+    this._motionSrcCache.forEach((entry) => {
+      entry.cancelled = true;
+      if (entry.url) {
+        try { URL.revokeObjectURL(entry.url); } catch (e) { /* 忽略 */ }
+      }
+    });
+    this._motionSrcCache.clear();
+  },
+
+  /**
+   * 暂停其它 Live Photo 与视频卡片（同一页面仅允许一个媒体播放）
+   */
+  _pauseOthers(currentEl) {
+    this.pauseAll(currentEl);
+    if (typeof VideoCardManager !== 'undefined' && typeof VideoCardManager._pauseOtherCards === 'function') {
+      VideoCardManager._pauseOtherCards(currentEl);
+    }
+  },
+
+  /**
+   * 暂停页面上所有 Live Photo（可由视频卡片互斥逻辑调用）
+   */
+  pauseAll(excludeEl) {
+    this._motionStates.forEach((state) => {
+      const skip = excludeEl && (state.el === excludeEl || (state.el.contains && state.el.contains(excludeEl)) || (excludeEl.contains && excludeEl.contains(state.el)));
+      if (skip) return;
+      this._stopMotion(state);
+    });
+    this._applePlayers.forEach((el) => {
+      const skip = excludeEl && (el === excludeEl || (el.contains && el.contains(excludeEl)) || (excludeEl.contains && excludeEl.contains(el)));
+      if (skip) return;
+      try {
+        if (typeof el.pause === 'function') el.pause();
+      } catch (e) { /* 忽略 */ }
+    });
+  }
+};
+
+// ============================================================
+// Live Photo 灯箱（Fancybox 6 自定义幻灯片，Apple / Motion 统一播放）
+// ============================================================
+const LivePhotoLightbox = {
+  _bound: false,
+  _instance: null,
+  _carousel: null,
+  _syncHandler: null,
+  _states: [],
+  _activeState: null,
+  _hlsVideo: null,
+
+  _VOLUME_ON_ICON: '<svg class="icon icon-volume-on" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>',
+  _VOLUME_OFF_ICON: '<svg class="icon icon-volume-off" aria-hidden="true" viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>',
+  _PLAY_ICON: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5.14v13.72c0 .79.87 1.27 1.54.85l10.3-6.86a1 1 0 0 0 0-1.7L9.54 4.29A1 1 0 0 0 8 5.14Z"/></svg>',
+  _BADGE_HTML: '<span class="livephoto-badge-icon" aria-hidden="true"><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="livephoto-badge-track" cx="10" cy="10" r="8.5"/><circle class="livephoto-badge-progress" cx="10" cy="10" r="8.5" pathLength="100" transform="rotate(-90 10 10)"/><path class="livephoto-badge-play" d="M8.1 6.3L14.1 10L8.1 13.7Z"/></svg></span><span class="livephoto-badge-text">LIVE</span>',
+
+  init() {
+    if (this._bound) return;
+    this._bound = true;
+    document.addEventListener('click', (e) => this._handleDocumentClick(e), true);
+  },
+
+  /**
+   * 灯箱打开后是否以静音状态开始播放
+   * 仅移动端（无悬停且粗指针）强制静音自动播放，桌面端保持后台「默认静音」设置
+   */
+  _shouldAutoplayMuted() {
+    if (LivePhotoManager._defaultMuted()) return true;
+    return typeof window.matchMedia === 'function'
+      && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  },
+
+  _handleDocumentClick(e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const hit = this._resolveClickTarget(e.target);
+    if (!hit) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') {
+      e.stopImmediatePropagation();
+    }
+    this._open(hit);
+  },
+
+  _resolveClickTarget(target) {
+    if (!(target instanceof Element)) return null;
+    if (target.closest('.fancybox__container')) return null;
+    if (target.closest('.livephoto-mute')) return null;
+    if (target.closest('.author-media-bar')) return null;
+    const authorItem = target.closest('.author-media-item');
+    if (authorItem) {
+      const grid = authorItem.closest('.author-media-grid');
+      const link = authorItem.querySelector('a.author-media-thumb');
+      if (!grid || !link) return null;
+      if (authorItem.classList.contains('is-video')) {
+        // m3u8（HLS）视频走自定义 hlsjs 播放幻灯片，其余视频仍由 Fancybox 默认处理
+        return link.hasAttribute('data-hls') ? { authorMediaHls: link } : null;
+      }
+      return { authorMediaGrid: grid, node: authorItem };
+    }
+    const galleryLive = target.closest('.gallery-live');
+    if (galleryLive) {
+      const gallery = galleryLive.closest('.gallery');
+      if (gallery) return { gallery, node: galleryLive };
+      const liveEl = galleryLive.querySelector('.livephoto-player, .livephoto-motion');
+      return liveEl ? { liveEl } : null;
+    }
+    const galleryLink = target.closest('a[data-fancybox]');
+    if (galleryLink) {
+      const gallery = galleryLink.closest('.gallery');
+      if (gallery && gallery.querySelector('.gallery-live')) {
+        return { gallery, node: galleryLink };
+      }
+      return null;
+    }
+    const liveEl = target.closest('.livephoto-player, .livephoto-motion');
+    if (liveEl) return { liveEl };
+    return null;
+  },
+
+  _getLiveInfo(el) {
+    if (!el) return null;
+    const img = el.querySelector('img');
+    const caption = el.getAttribute('data-caption') || (img && img.alt) || 'Live Photo';
+    if (el.matches('.livephoto-player[data-live-photo]')) {
+      const photo = el.getAttribute('data-photo-src') || (img && img.getAttribute('src')) || '';
+      const video = el.getAttribute('data-video-src') || '';
+      if (!photo || !video) return null;
+      return { type: 'apple', photo, video, caption };
+    }
+    if (el.matches('.livephoto-motion[data-live-photo-motion]')) {
+      const photo = el.getAttribute('data-src') || (img && img.getAttribute('src')) || '';
+      if (!photo) return null;
+      return { type: 'motion', photo, caption };
+    }
+    return null;
+  },
+
+  _collectGallery(gallery, clickedNode) {
+    const slides = [];
+    let startIndex = 0;
+    Array.from(gallery.children).forEach((child) => {
+      if (child.classList.contains('gallery-live')) {
+        const liveEl = child.querySelector('.livephoto-player, .livephoto-motion');
+        const info = this._getLiveInfo(liveEl);
+        if (!info) return;
+        if (child === clickedNode || child.contains(clickedNode)) {
+          startIndex = slides.length;
+        }
+        slides.push(this._buildLiveSlide(info));
+        return;
+      }
+      if (child.matches('a[data-fancybox]')) {
+        const img = child.querySelector('img');
+        const href = child.getAttribute('href') || (img && img.getAttribute('src')) || '';
+        if (!href) return;
+        if (child === clickedNode || child.contains(clickedNode)) {
+          startIndex = slides.length;
+        }
+        const caption = child.getAttribute('data-caption') || (img && img.alt) || '';
+        slides.push({
+          src: href,
+          type: 'image',
+          alt: caption,
+          caption: caption,
+          thumbSrc: (img && (img.currentSrc || img.getAttribute('src'))) || href,
+          triggerEl: child
+        });
+      }
+    });
+    return { slides, startIndex };
+  },
+
+  /**
+   * 收集作者页照片网格的灯箱幻灯片（普通图片 + 实况照片，复用实况播放能力）
+   */
+  _collectAuthorMediaGrid(grid, clickedNode) {
+    const slides = [];
+    let startIndex = 0;
+    Array.from(grid.children).forEach((item) => {
+      if (!item.classList || !item.classList.contains('author-media-item')) return;
+      const link = item.querySelector('a.author-media-thumb');
+      if (!link) return;
+      const img = link.querySelector('img');
+      const caption = link.getAttribute('data-caption') || (img && img.alt) || '';
+      const isClicked = item === clickedNode || item.contains(clickedNode);
+      const liveType = link.getAttribute('data-livephoto-type');
+      if (liveType) {
+        const photo = link.getAttribute('data-livephoto-photo') || link.getAttribute('href') || '';
+        const video = link.getAttribute('data-livephoto-video') || '';
+        if (!photo) return;
+        if (liveType === 'apple' && !video) return;
+        const info = liveType === 'apple'
+          ? { type: 'apple', photo, video, caption }
+          : { type: 'motion', photo, caption };
+        if (isClicked) startIndex = slides.length;
+        slides.push(this._buildLiveSlide(info));
+        return;
+      }
+      const href = link.getAttribute('href') || (img && img.getAttribute('src')) || '';
+      if (!href) return;
+      if (isClicked) startIndex = slides.length;
+      slides.push({
+        src: href,
+        type: link.getAttribute('data-type') || 'image',
+        alt: caption,
+        caption: caption,
+        thumbSrc: (img && (img.currentSrc || img.getAttribute('src'))) || link.getAttribute('data-thumb') || href,
+        triggerEl: link
+      });
+    });
+    return { slides, startIndex };
+  },
+
+  _buildLiveSlide(info) {
+    const root = document.createElement('div');
+    root.className = 'livephoto-lightbox';
+    root.setAttribute('role', 'group');
+    root.setAttribute('aria-label', info.caption || 'Live Photo');
+
+    const stage = document.createElement('div');
+    stage.className = 'livephoto-lightbox-stage';
+
+    const poster = document.createElement('img');
+    poster.className = 'livephoto-lightbox-poster';
+    poster.src = info.photo;
+    poster.alt = info.caption || 'Live Photo';
+    poster.draggable = false;
+
+    const video = document.createElement('video');
+    video.className = 'livephoto-lightbox-video';
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.playsInline = true;
+    video.loop = true;
+    video.preload = 'metadata';
+    video.poster = info.photo;
+
+    const tools = document.createElement('span');
+    tools.className = 'livephoto-tools';
+
+    const badge = document.createElement('span');
+    badge.className = 'livephoto-badge';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.innerHTML = this._BADGE_HTML;
+
+    const muteBtn = document.createElement('button');
+    muteBtn.type = 'button';
+    muteBtn.className = 'livephoto-mute';
+    muteBtn.setAttribute('aria-label', '切换声音');
+    muteBtn.title = '切换声音';
+    muteBtn.innerHTML = this._VOLUME_ON_ICON + this._VOLUME_OFF_ICON;
+
+    tools.appendChild(badge);
+    tools.appendChild(muteBtn);
+
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'livephoto-lightbox-play';
+    playBtn.setAttribute('aria-label', '播放');
+    playBtn.innerHTML = this._PLAY_ICON;
+
+    const progress = document.createElement('div');
+    progress.className = 'livephoto-lightbox-progress';
+    const progressFill = document.createElement('span');
+    progressFill.className = 'livephoto-lightbox-progress-fill';
+    progress.appendChild(progressFill);
+
+    const errorTip = document.createElement('span');
+    errorTip.className = 'livephoto-lightbox-error';
+    errorTip.textContent = '动态内容加载失败，已显示静态图片';
+
+    stage.appendChild(poster);
+    stage.appendChild(video);
+    stage.appendChild(tools);
+    stage.appendChild(playBtn);
+    stage.appendChild(progress);
+    stage.appendChild(errorTip);
+    root.appendChild(stage);
+
+    const state = {
+      root,
+      stage,
+      poster,
+      video,
+      badge,
+      muteBtn,
+      playBtn,
+      progress,
+      progressFill,
+      info,
+      muted: this._shouldAutoplayMuted(),
+      active: false,
+      wantPlay: true,
+      playing: false,
+      failed: false,
+      sourcePromise: null,
+      raf: 0
+    };
+    root.__livePhotoLightbox = state;
+    this._states.push(state);
+    this._syncLightboxMute(state);
+
+    muteBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      state.muted = !state.muted;
+      this._syncLightboxMute(state);
+    });
+    playBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._toggleLightboxPlay(state);
+    });
+    stage.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('.livephoto-tools, .livephoto-lightbox-progress')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this._toggleLightboxPlay(state);
+    });
+    progress.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const duration = state.video.duration;
+      if (!(duration > 0) || !isFinite(duration)) return;
+      const rect = progress.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      try {
+        state.video.currentTime = ratio * duration;
+      } catch (err) { /* 忽略 */ }
+    });
+    video.addEventListener('playing', () => {
+      state.playing = true;
+      root.classList.add('is-playing', 'has-video');
+      this._startLightboxProgress(state);
+    });
+    video.addEventListener('pause', () => {
+      state.playing = false;
+      root.classList.remove('is-playing');
+      this._stopLightboxProgress(state);
+    });
+    video.addEventListener('canplay', () => root.classList.remove('is-buffering'));
+    video.addEventListener('waiting', () => {
+      if (state.active) root.classList.add('is-buffering');
+    });
+    video.addEventListener('error', () => {
+      if (!state.video.getAttribute('src')) return;
+      this._failLightboxState(state);
+    });
+
+    return {
+      src: info.photo,
+      type: 'livephoto',
+      alt: info.caption || 'Live Photo',
+      caption: info.caption || 'Live Photo',
+      thumbSrc: info.photo,
+      downloadSrc: info.photo,
+      html: root
+    };
+  },
+
+  /**
+   * 构建 HLS（m3u8）视频灯箱幻灯片（复用 Video.js 10 hlsjs-video 播放能力）
+   */
+  _buildHlsSlide(link) {
+    const href = link.getAttribute('href') || '';
+    const img = link.querySelector('img');
+    const caption = link.getAttribute('data-caption') || (img && img.alt) || '';
+    const poster = link.getAttribute('data-poster') || '';
+    const root = document.createElement('div');
+    root.className = 'author-media-hls';
+    const player = document.createElement('video-player');
+    if (poster) player.setAttribute('poster', poster);
+    const skin = document.createElement('video-skin');
+    const video = document.createElement('hlsjs-video');
+    video.className = 'author-media-hls-video';
+    video.setAttribute('playsinline', '');
+    video.setAttribute('preload', 'metadata');
+    skin.appendChild(video);
+    player.appendChild(skin);
+    root.appendChild(player);
+    this._hlsVideo = video;
+    if (typeof VideoCardManager !== 'undefined') {
+      VideoCardManager._loadVideoJs()
+        .then(() => VideoCardManager._loadHls())
+        .then(() => {
+          if (!root.isConnected) return;
+          video.src = href;
+          if (typeof video.load === 'function') video.load();
+          const startPlay = () => {
+            if (!root.isConnected) return;
+            const promise = video.play();
+            if (promise && typeof promise.catch === 'function') {
+              promise.catch(() => {
+                video.muted = true;
+                const retry = video.play();
+                if (retry && typeof retry.catch === 'function') retry.catch(() => {});
+              });
+            }
+          };
+          if (video.readyState >= 1) {
+            startPlay();
+          } else {
+            video.addEventListener('loadedmetadata', startPlay, { once: true });
+          }
+        })
+        .catch(() => {});
+    }
+    return {
+      src: href,
+      type: 'hlsvideo',
+      alt: caption,
+      caption: caption,
+      thumbSrc: (img && (img.currentSrc || img.getAttribute('src'))) || link.getAttribute('data-thumb') || '',
+      downloadSrc: href,
+      html: root
+    };
+  },
+
+  _syncLightboxMute(state) {
+    state.video.muted = state.muted;
+    if (!state.muteBtn) return;
+    state.muteBtn.classList.toggle('is-muted', state.muted);
+    state.muteBtn.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
+  },
+
+  _toggleLightboxPlay(state) {
+    if (state.failed || !state.active) return;
+    if (state.video.paused) {
+      state.wantPlay = true;
+      this._playLightboxState(state);
+    } else {
+      state.wantPlay = false;
+      try { state.video.pause(); } catch (e) { /* 忽略 */ }
+    }
+  },
+
+  _ensureLightboxSource(state) {
+    if (state.sourcePromise) return state.sourcePromise;
+    let promise;
+    if (state.info.type === 'apple') {
+      const src = state.info.video || '';
+      if (!src) {
+        return Promise.reject(new Error('缺少视频地址'));
+      }
+      state.video.src = src;
+      try { state.video.load(); } catch (e) { /* 忽略 */ }
+      promise = Promise.resolve();
+    } else {
+      promise = LivePhotoManager.resolveMotionVideoSrc(state.info.photo).then((url) => {
+        state.video.src = url;
+        try { state.video.load(); } catch (e) { /* 忽略 */ }
+      });
+    }
+    state.sourcePromise = promise.catch((err) => {
+      state.sourcePromise = null;
+      throw err;
+    });
+    return state.sourcePromise;
+  },
+
+  _playLightboxState(state) {
+    if (!state.active || state.failed) return;
+    const start = () => {
+      if (!state.active || state.failed || state.wantPlay === false) return;
+      state.video.muted = state.muted;
+      const promise = state.video.play();
+      if (promise && typeof promise.catch === 'function') {
+        promise.catch(() => {
+          if (state.video.muted) return;
+          state.muted = true;
+          this._syncLightboxMute(state);
+          const retry = state.video.play();
+          if (retry && typeof retry.catch === 'function') retry.catch(() => {});
+        });
+      }
+    };
+    if (state.sourcePromise) {
+      state.sourcePromise.then(start).catch(() => {});
+      return;
+    }
+    this._ensureLightboxSource(state)
+      .then(start)
+      .catch((err) => this._failLightboxState(state, err));
+  },
+
+  _failLightboxState(state, err) {
+    if (state.failed) return;
+    state.failed = true;
+    state.sourcePromise = null;
+    state.wantPlay = false;
+    state.root.classList.add('is-failed');
+    this._stopLightboxProgress(state);
+    try { state.video.pause(); } catch (e) { /* 忽略 */ }
+    console.warn('[LivePhoto] 灯箱动态内容加载失败：', state.info && state.info.photo, err || '');
+  },
+
+  _activateState(state) {
+    state.active = true;
+    state.wantPlay = true;
+    state.root.classList.add('is-active');
+    if (state.failed) return;
+    this._ensureLightboxSource(state)
+      .then(() => {
+        if (state.active && state.wantPlay) this._playLightboxState(state);
+      })
+      .catch((err) => this._failLightboxState(state, err));
+  },
+
+  _deactivateState(state) {
+    state.active = false;
+    state.wantPlay = false;
+    state.playing = false;
+    this._stopLightboxProgress(state);
+    try {
+      state.video.pause();
+      state.video.currentTime = 0;
+    } catch (e) { /* 忽略 */ }
+    state.root.classList.remove('is-playing', 'has-video', 'is-buffering');
+    if (state.badge) state.badge.style.setProperty('--livephoto-progress', '0');
+    if (state.progressFill) state.progressFill.style.width = '0%';
+  },
+
+  _startLightboxProgress(state) {
+    this._stopLightboxProgress(state);
+    const tick = () => {
+      if (!state.playing || !state.active) return;
+      const duration = state.video.duration;
+      const progress = duration > 0 && isFinite(duration) ? Math.max(0, Math.min(1, state.video.currentTime / duration)) : 0;
+      state.badge.style.setProperty('--livephoto-progress', progress.toFixed(3));
+      state.progressFill.style.width = (progress * 100).toFixed(2) + '%';
+      state.raf = requestAnimationFrame(tick);
+    };
+    tick();
+  },
+
+  _stopLightboxProgress(state) {
+    if (state.raf) {
+      cancelAnimationFrame(state.raf);
+      state.raf = 0;
+    }
+  },
+
+  _open(hit) {
+    if (typeof window.Fancybox === 'undefined' || typeof window.Fancybox.show !== 'function') return;
+    this._cleanupInstance();
+    let slides = [];
+    let startIndex = 0;
+    if (hit.authorMediaGrid) {
+      const collected = this._collectAuthorMediaGrid(hit.authorMediaGrid, hit.node);
+      slides = collected.slides;
+      startIndex = collected.startIndex;
+    } else if (hit.authorMediaHls) {
+      slides = [this._buildHlsSlide(hit.authorMediaHls)];
+      startIndex = 0;
+    } else if (hit.gallery) {
+      const collected = this._collectGallery(hit.gallery, hit.node);
+      slides = collected.slides;
+      startIndex = collected.startIndex;
+    } else if (hit.liveEl) {
+      const info = this._getLiveInfo(hit.liveEl);
+      if (!info) return;
+      slides = [this._buildLiveSlide(info)];
+      startIndex = 0;
+    }
+    if (!slides.length) return;
+
+    if (typeof LivePhotoManager !== 'undefined' && typeof LivePhotoManager.pauseAll === 'function') {
+      LivePhotoManager.pauseAll();
+    }
+
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    const baseOptions = (typeof ThemeManager !== 'undefined' && typeof ThemeManager._fancyboxOptions === 'function')
+      ? ThemeManager._fancyboxOptions(theme)
+      : { theme, loop: true };
+    const options = Object.assign({}, baseOptions, {
+      startIndex: startIndex,
+      on: {
+        ready: (instance) => this._bindInstance(instance),
+        close: () => this._handleClose(),
+        destroy: () => this._handleClose()
+      }
+    });
+    try {
+      window.Fancybox.show(slides, options);
+    } catch (err) {
+      console.warn('[LivePhoto] 灯箱初始化失败:', err);
+      this._cleanupInstance();
+    }
+  },
+
+  _bindInstance(instance) {
+    this._instance = instance;
+    const carousel = instance && typeof instance.getCarousel === 'function' ? instance.getCarousel() : null;
+    this._carousel = carousel;
+    if (carousel && typeof carousel.on === 'function') {
+      const handler = () => this._syncActiveSlide();
+      this._syncHandler = handler;
+      carousel.on('change', handler);
+      carousel.on('settle', handler);
+    }
+    this._syncActiveSlide();
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => this._syncActiveSlide());
+    }
+  },
+
+  _syncActiveSlide() {
+    const instance = this._instance || (window.Fancybox && typeof window.Fancybox.getInstance === 'function' ? window.Fancybox.getInstance() : null);
+    if (!instance) return;
+    const slide = typeof instance.getSlide === 'function' ? instance.getSlide() : null;
+    let root = slide && slide.htmlEl ? slide.htmlEl : null;
+    if (!root && slide && slide.el) {
+      root = slide.el.querySelector('.livephoto-lightbox');
+    }
+    const state = root && root.__livePhotoLightbox ? root.__livePhotoLightbox : null;
+    const container = typeof instance.getContainer === 'function' ? instance.getContainer() : null;
+    if (container) {
+      container.classList.toggle('has-livephoto-slide', Boolean(state));
+    }
+    if (state === this._activeState) return;
+    if (this._activeState) {
+      this._deactivateState(this._activeState);
+    }
+    this._activeState = state || null;
+    if (state) {
+      this._activateState(state);
+    }
+  },
+
+  _cleanupInstance() {
+    if (this._carousel && this._syncHandler) {
+      try {
+        this._carousel.off('change', this._syncHandler);
+        this._carousel.off('settle', this._syncHandler);
+      } catch (e) { /* 忽略 */ }
+    }
+    this._states.forEach((state) => this._deactivateState(state));
+    this._states = [];
+    this._activeState = null;
+    if (this._hlsVideo) {
+      try { this._hlsVideo.pause(); } catch (e) { /* 忽略 */ }
+      this._hlsVideo = null;
+    }
+    this._carousel = null;
+    this._syncHandler = null;
+    this._instance = null;
+    document.querySelectorAll('.fancybox__container.has-livephoto-slide').forEach((el) => {
+      el.classList.remove('has-livephoto-slide');
+    });
+  },
+
+  _handleClose() {
+    this._cleanupInstance();
+  }
+};
+
+// ============================================================
 // 模块分组（适配 Swup PJAX）
 // ============================================================
 const AppModules = {
   // 全局常驻模块：仅页面首次加载执行，Swup 切换不重复初始化
   global: [
     ThemeManager,
+    AppearanceManager,
     ScrollManager,
     MobileMenuManager,
     SidePanelManager,
@@ -2705,10 +5692,14 @@ const AppModules = {
   // 内容区模块：每次 Swup 局部刷新后必须重新初始化
   content: [
     ArchiveSortManager,
+    ArchivesNavManager,
     CarouselManager,
     LikeManager,
     CommentManager,
+    CommentEmojiManager,
     TOCManager,
+    PostTocManager,
+    ExpiredNoticeManager,
     CollapseManager,
     TabsManager,
     GitHubCardManager,
@@ -2717,7 +5708,11 @@ const AppModules = {
     ProfileModalManager,
     NoticeManager,
     MusicPlayerManager,
+    VideoCardManager,
+    LivePhotoManager,
+    LivePhotoLightbox,
     AuthorCommentsManager,
+    AuthorMediaManager,
     CodeBlockManager
   ],
   // 执行一组管理器 init，捕获异常防止单个模块崩溃阻塞全部
@@ -2754,7 +5749,7 @@ function initSwup() {
     // 排除带 data-fancybox / data-no-swup / target="_blank" 的链接，避免 PJAX 抢占导致直接跳转
     linkSelector: 'a[href]:not([data-fancybox]):not([data-no-swup]):not([target="_blank"])',
     plugins: [
-      new SwupPreloadPlugin(),
+      new SwupPreloadPlugin({ preloadInitialPage: false }),
       new SwupHeadPlugin(),
       new SwupScrollPlugin({ animateScroll: true })
     ]
@@ -2993,8 +5988,21 @@ function initSwup() {
 
   // 页面切换前销毁所有 Fancybox 实例，防止多实例冲突
   swup.hooks.on('visit:start', () => {
-    if (window.Fancybox?.getInstances) {
-      window.Fancybox.getInstances().forEach(inst => inst.destroy());
+    if (window.Fancybox) {
+      if (window.Fancybox.getInstances) {
+        window.Fancybox.getInstances().forEach(inst => inst.destroy());
+      } else if (typeof window.Fancybox.getInstance === 'function') {
+        let inst;
+        while ((inst = window.Fancybox.getInstance())) {
+          inst.destroy();
+        }
+      }
+    }
+    if (typeof LivePhotoLightbox !== 'undefined' && typeof LivePhotoLightbox._handleClose === 'function') {
+      LivePhotoLightbox._handleClose();
+    }
+    if (typeof ExpiredNoticeManager !== 'undefined' && typeof ExpiredNoticeManager.reset === 'function') {
+      ExpiredNoticeManager.reset();
     }
   });
 

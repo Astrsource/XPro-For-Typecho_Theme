@@ -19,7 +19,7 @@ $this->need('header.php');
         <a href="<?php $this->options->siteUrl(); ?>">首页</a>
         <span class="post-breadcrumb-current"><?php XPro::esc($this->title); ?></span>
     </nav>
-    <article class="post-article" aria-label="<?php XPro::esc($this->title); ?>">
+    <article class="post-article" aria-label="<?php XPro::esc($this->title); ?>" data-entry-type="page">
         <!-- 独立页面头部 -->
         <header class="post-header page-header">
             <h1 class="post-title"><?php XPro::esc($this->title); ?></h1>

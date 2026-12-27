@@ -37,6 +37,18 @@ class XPro
     private static array $stickyCidCache = [];
 
     /**
+     * 当前访客对列表文章的点赞状态缓存（批量查询预填充）
+     *
+     * @var array<int,bool>
+     */
+    private static array $likedStateCache = [];
+
+    /**
+     * 是否已执行过当前列表页的点赞状态批量预取
+     */
+    private static bool $likedStatePrimed = false;
+
+    /**
      * 字段自检成功标记
      *
      * 记录哪些表的字段已经通过 ALTER 添加成功（如 views, likes），
@@ -81,6 +93,24 @@ class XPro
         }
         echo $escaped;
         return $escaped;
+    }
+
+    /**
+     * 获取默认占位图地址
+     *
+     * 优先使用后台「默认占位图」配置，留空时回退到主题 noscreen.png。
+     *
+     * @return string
+     */
+    public static function defaultPlaceholder(): string
+    {
+        $options = self::_getOptions();
+        $custom  = trim((string) ($options->defaultPlaceholder ?? ''));
+        if ($custom !== '') {
+            return $custom;
+        }
+        $themeUrl = trim((string) ($options->themeUrl ?? ''));
+        return $themeUrl !== '' ? rtrim($themeUrl, '/') . '/assets/images/noscreen.png' : '';
     }
 
     /**
@@ -489,6 +519,21 @@ class XPro
      */
     public static function excerpt(string $content = '', int $length = 160, string $suffix = '...', bool $smartCut = true, bool $skipCode = true): string
     {
+        // 摘要与缩略信息不暴露回复可见内容（未解锁的锁定占位保留提示文字）
+        $content = ReplyVisible::stripShortcodes($content);
+        $content = ReplyVisible::stripRenderedBlocks($content, false);
+        // 自定义 <!--more--> 截断优先级最高：仅取标记之前的内容作为摘要，不受长度截断限制
+        $hasMore = false;
+        if (preg_match('/<!--\s*more\s*-->/i', $content, $moreMatch, PREG_OFFSET_CAPTURE)) {
+            $content = substr($content, 0, (int) $moreMatch[0][1]);
+            $hasMore = true;
+        }
+        // 移除文章目录（已渲染的目录块与原始 [toc] 短代码），避免摘要出现目录内容
+        $content = preg_replace('#<details\b[^>]*post-toc[^>]*>[\s\S]*?</details>#i', ' ', $content) ?? $content;
+        $content = preg_replace('#\[toc\b[^\]]*\]#i', ' ', $content) ?? $content;
+        // owo 表情短代码转换为表情名称文本，避免摘要出现原始短代码
+        $content = preg_replace('/::\(([^():：]+)[:：]([^()]+)\)/u', '[$2]', $content) ?? $content;
+
         $key = md5($content . '|' . $length . '|' . (int) $smartCut . '|' . (int) $skipCode);
         if (isset(self::$excerptCache[$key])) {
             return self::$excerptCache[$key];
@@ -501,6 +546,112 @@ class XPro
         }
 
         $text = trim((string) preg_replace('/\s+/', ' ', strip_tags($content)));
+        if ($hasMore) {
+            return self::$excerptCache[$key] = $text;
+        }
+        if (mb_strlen($text, 'UTF-8') <= $length) {
+            return self::$excerptCache[$key] = $text;
+        }
+
+        $cut = mb_substr($text, 0, $length, 'UTF-8');
+        if ($smartCut) {
+            $endings = ['。', '！', '？', '；', '.', '!', '?', ';'];
+            $maxPos  = 0;
+            foreach ($endings as $e) {
+                $pos = mb_strrpos($cut, $e, 0, 'UTF-8');
+                if ($pos !== false && $pos > $maxPos) {
+                    $maxPos = $pos;
+                }
+            }
+            if ($maxPos > (int) ($length * 0.5)) {
+                return self::$excerptCache[$key] = mb_substr($cut, 0, $maxPos + 1, 'UTF-8');
+            }
+        }
+        return self::$excerptCache[$key] = $cut . $suffix;
+    }
+
+    /**
+     * 从原始文本（Markdown/HTML）生成摘要，不触发 ContentFilter 短代码解析
+     *
+     * 用于列表卡片等场景，避免为了生成摘要而解析整篇正文的短代码
+     * （如 [music]、[video] 等）。
+     *
+     * @param string $text     原始文本（$post->text）
+     * @param int    $length   摘要最大长度（字符数，UTF-8）
+     * @param string $suffix   截断时追加的后缀
+     * @param bool   $smartCut 是否启用智能截断
+     * @return string 生成的摘要文本
+     */
+    public static function excerptFromRaw(string $text = '', int $length = 160, string $suffix = '...', bool $smartCut = true): string
+    {
+        $text = ReplyVisible::stripShortcodes($text);
+        // 自定义 <!--more--> 截断优先级最高：仅取标记之前的内容作为摘要，不受长度截断限制
+        $hasMore = false;
+        if (preg_match('/<!--\s*more\s*-->/i', $text, $moreMatch, PREG_OFFSET_CAPTURE)) {
+            $text = substr($text, 0, (int) $moreMatch[0][1]);
+            $hasMore = true;
+        }
+        // 移除已渲染的文章目录块与原始 [toc] 短代码
+        $text = preg_replace('#<details\b[^>]*post-toc[^>]*>[\s\S]*?</details>#i', ' ', $text) ?? $text;
+        // owo 表情短代码转换为表情名称文本，避免摘要出现原始短代码
+        $text = preg_replace('/::\(([^():：]+)[:：]([^()]+)\)/u', '[$2]', $text) ?? $text;
+
+        $key = 'raw:' . md5($text . '|' . $length . '|' . (int) $smartCut);
+        if (isset(self::$excerptCache[$key])) {
+            return self::$excerptCache[$key];
+        }
+
+        // 移除代码块与行内代码
+        $text = preg_replace('/```[\s\S]*?```/', ' ', $text) ?? $text;
+        $text = preg_replace('/~~~[\s\S]*?~~~/', ' ', $text) ?? $text;
+        $text = preg_replace('#<(pre|code)\b[^>]*>[\s\S]*?</\1>#i', ' ', $text) ?? $text;
+        $text = preg_replace('/`[^`]*`/', ' ', $text) ?? $text;
+
+        // 移除引用式链接/脚注定义行与脚注标记
+        $text = preg_replace('/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+.*$/m', '', $text) ?? $text;
+        $text = preg_replace('/\[\^[^\]]+\]/', '', $text) ?? $text;
+
+        // 移除 Markdown 图片（含引用式图片）
+        $text = preg_replace('/!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/', ' ', $text) ?? $text;
+        $text = preg_replace('/!\[[^\]]*\]\[[^\]]*\]/', ' ', $text) ?? $text;
+
+        // Markdown 链接（含引用式链接）：保留链接文字
+        $text = preg_replace('/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/', '$1', $text) ?? $text;
+        $text = preg_replace('/\[([^\]]+)\]\[[^\]]*\]/', '$1', $text) ?? $text;
+
+        // 移除短代码标签（保留标签包裹的文字）：主题内置短代码 + 带属性的插件短代码
+        $text = preg_replace('#\[/?(?:toc|abutton|button|progress|gallery|livephoto|download|github|bilibili|music|video|route|episode|post|page|tabs|tab|collapse|timeline|event|alert|reply|owo)(?:\s[^\]]*)?\]#i', ' ', $text) ?? $text;
+        $text = preg_replace('#\[/?[a-z][a-z0-9_-]*\s+[^\]]*=[^\]]*\]#i', ' ', $text) ?? $text;
+        $text = preg_replace('#\[/[a-z][a-z0-9_-]*\]#i', ' ', $text) ?? $text;
+        // 任务列表勾选标记
+        $text = preg_replace('/\[[ xX]\]/', ' ', $text) ?? $text;
+
+        // Markdown 行内格式降级为纯文本
+        $text = preg_replace('/\*\*([^*\n]+)\*\*/', '$1', $text) ?? $text;
+        $text = preg_replace('/__([^_\n]+)__/', '$1', $text) ?? $text;
+        $text = preg_replace('/\*([^*\n]+)\*/', '$1', $text) ?? $text;
+        $text = preg_replace('/(?<!\w)_([^_\n]+)_(?!\w)/', '$1', $text) ?? $text;
+        $text = preg_replace('/~~([^~\n]+)~~/', '$1', $text) ?? $text;
+        $text = preg_replace('/(?<!~)~([^~\n]+)~(?!~)/', '$1', $text) ?? $text;
+
+        // 剥离常见 Markdown 行首标记与表格分隔行
+        $text = preg_replace('/^[ \t]{0,3}#{1,6}[ \t]*/m', '', $text) ?? $text;
+        $text = preg_replace('/^[ \t]{0,3}>[ \t]?/m', '', $text) ?? $text;
+        $text = preg_replace('/^[ \t]{0,3}(?:[-*+]|\d+\.)[ \t]+/m', '', $text) ?? $text;
+        // 定义列表标记
+        $text = preg_replace('/^[ \t]{0,3}[:~][ \t]+/m', '', $text) ?? $text;
+        $text = preg_replace('/^[ \t]*\|?[ \t:|-]+\|[ \t:|-]*$/m', '', $text) ?? $text;
+        $text = preg_replace('/^[ \t]*([-*_])[ \t]*(?:\1[ \t]*){2,}$/m', '', $text) ?? $text;
+        $text = str_replace('|', ' ', $text);
+
+        // 移除 HTML 注释与标签，并还原实体
+        $text = preg_replace('/<!--[\s\S]*?-->/', ' ', $text) ?? $text;
+        $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = trim((string) preg_replace('/\s+/u', ' ', $text));
+
+        if ($hasMore) {
+            return self::$excerptCache[$key] = $text;
+        }
         if (mb_strlen($text, 'UTF-8') <= $length) {
             return self::$excerptCache[$key] = $text;
         }
@@ -571,6 +722,10 @@ class XPro
      */
     public static function hasUserLiked(int $cid): bool
     {
+        if (self::$likedStatePrimed && array_key_exists($cid, self::$likedStateCache)) {
+            return self::$likedStateCache[$cid];
+        }
+
         self::_ensureLikesFields();
         $row = self::_getDb()->fetchRow(
             self::_getDb()->select('likesData')->from('table.contents')->where('cid = ?', $cid)
@@ -580,6 +735,63 @@ class XPro
         }
         $list = json_decode($row['likesData'], true);
         return is_array($list) && in_array(self::_getLikeIdentity(), $list, true);
+    }
+
+    /**
+     * 批量预取当前列表页所有文章的点赞状态，避免逐卡片查询
+     *
+     * 读取归档对象堆栈中的待渲染文章 CID，一次查询 likesData 并填充缓存。
+     *
+     * @param \Widget\Archive $archive 当前归档对象
+     * @return void
+     */
+    public static function primeLikedStates(\Widget\Archive $archive): void
+    {
+        self::_ensureLikesFields();
+
+        $reflection = new ReflectionClass($archive);
+        $stackProp  = $reflection->getProperty('stack');
+        if (PHP_VERSION_ID < 80100) {
+            $stackProp->setAccessible(true);
+        }
+        $stack = $stackProp->getValue($archive);
+        if (!is_array($stack) || empty($stack)) {
+            self::$likedStatePrimed = true;
+            self::$likedStateCache  = [];
+            return;
+        }
+
+        $cids = [];
+        foreach ($stack as $row) {
+            if (is_array($row) && !empty($row['cid'])) {
+                $cids[] = (int) $row['cid'];
+            }
+        }
+        $cids = array_values(array_unique($cids));
+        if (empty($cids)) {
+            self::$likedStatePrimed = true;
+            self::$likedStateCache  = [];
+            return;
+        }
+
+        $placeholders = implode(',', array_fill(0, count($cids), '?'));
+        $rows = self::_getDb()->fetchAll(
+            self::_getDb()->select('cid', 'likesData')
+                ->from('table.contents')
+                ->where('cid IN (' . $placeholders . ')', ...$cids)
+        );
+
+        $identity = self::_getLikeIdentity();
+        $cache    = array_fill_keys($cids, false);
+        foreach ($rows as $row) {
+            $data = json_decode((string) ($row['likesData'] ?? ''), true);
+            if (is_array($data) && in_array($identity, $data, true)) {
+                $cache[(int) $row['cid']] = true;
+            }
+        }
+
+        self::$likedStateCache  = $cache;
+        self::$likedStatePrimed = true;
     }
 
     /**
@@ -1212,7 +1424,7 @@ class XPro
                     }
                     $subClass = 'nav-link' . ($subActive ? ' active' : '');
 
-                    $subHtml .= '<a href="' . $subUrl . '" class="' . $subClass . '"' . $subTarget . ' role="menuitem">';
+                    $subHtml .= '<a href="' . $subUrl . '" class="' . $subClass . '"' . $subTarget . '>';
                     if ($subSvg !== '') {
                         $subHtml .= '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' . $subSvg . '"/></svg>';
                     }
@@ -1221,21 +1433,21 @@ class XPro
                 }
 
                 $parentClass = 'nav-link' . ($isActive ? ' active' : '');
-                echo '<div class="' . $parentClass . '" data-has-submenu data-url="' . $url . '" role="button" tabindex="0" aria-expanded="false">';
+                echo '<button type="button" class="' . $parentClass . '" data-has-submenu data-url="' . $url . '" aria-expanded="false">';
                 echo '<span class="nav-link-left">';
                 if ($svg !== '') {
                     echo '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' . $svg . '"/></svg>';
                 }
                 echo '<span>' . $name . '</span>';
                 echo '</span>';
-                echo '<svg class="icon nav-arrow" viewBox="0 0 24 24"><path d="M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z"/></svg>';
-                echo '</div>';
-                echo '<div class="nav-submenu" role="menu">';
+                echo '<svg class="icon nav-arrow" aria-hidden="true" viewBox="0 0 24 24"><path d="M11.9999 13.1714L16.9497 8.22168L18.3639 9.63589L11.9999 15.9999L5.63599 9.63589L7.0502 8.22168L11.9999 13.1714Z"/></svg>';
+                echo '</button>';
+                echo '<div class="nav-submenu">';
                 echo $subHtml;
                 echo '</div>';
             } else {
                 $linkClass = 'nav-link' . ($isCurrentUrl($url) ? ' active' : '');
-                echo '<a href="' . $url . '" class="' . $linkClass . '"' . $target . ' role="menuitem">';
+                echo '<a href="' . $url . '" class="' . $linkClass . '"' . $target . '>';
                 if ($svg !== '') {
                     echo '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="' . $svg . '"></path></svg>';
                 }

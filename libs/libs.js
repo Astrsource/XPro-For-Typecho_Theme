@@ -19,20 +19,20 @@
     var style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent =
-      '#xpro-sc-fab{' +
+      '#xpro-sc-fab,#xpro-owo-fab{' +
       'display:inline-flex;align-items:center;' +
-      'padding:6px 14px;margin:0 0 8px;' +
+      'padding:6px 14px;margin:0 8px 8px 0;' +
       'border:1px solid #b9c6d2;border-radius:4px;background:#fff;' +
       'color:#467B96;font-size:13px;font-weight:600;line-height:1.6;cursor:pointer;' +
       'font-family:inherit;box-sizing:border-box;text-indent:0;text-transform:none;}' +
-      '#xpro-sc-fab:hover{background:#e8f1f8;border-color:#467B96;}' +
-      '#wmd-button-row #xpro-sc-fab{' +
+      '#xpro-sc-fab:hover,#xpro-owo-fab:hover{background:#e8f1f8;border-color:#467B96;}' +
+      '#wmd-button-row #xpro-sc-fab,#wmd-button-row #xpro-owo-fab{' +
       'width:auto;height:auto;overflow:visible;' +
       'display:inline-flex;align-items:center;padding:3px 10px;margin:0 4px 0 0;' +
       'border:1px solid #b9c6d2;border-radius:4px;background:#fff;' +
       'color:#467B96;font-size:12px;font-weight:600;line-height:1.6;cursor:pointer;' +
       'font-family:inherit;box-sizing:border-box;text-indent:0;text-transform:none;}' +
-      '#wmd-button-row #xpro-sc-fab:hover{background:#e8f1f8;border-color:#467B96;}' +
+      '#wmd-button-row #xpro-sc-fab:hover,#wmd-button-row #xpro-owo-fab:hover{background:#e8f1f8;border-color:#467B96;}' +
       '.xpro-sc-overlay{' +
       'position:fixed;inset:0;z-index:99991;display:none;align-items:center;justify-content:center;' +
       'background:rgba(15,23,42,.45);backdrop-filter:blur(3px);padding:20px;}' +
@@ -89,7 +89,45 @@
       '.xpro-sc-btn:hover{border-color:#1890ff;color:#1890ff;}' +
       '.xpro-sc-btn.primary{background:#1890ff;border-color:#1890ff;color:#fff;}' +
       '.xpro-sc-btn.primary:hover{background:#40a9ff;border-color:#40a9ff;}' +
-      '.xpro-sc-empty{color:#8a94a6;font-size:13px;text-align:center;padding:10px 0;}';
+      '.xpro-sc-empty{color:#8a94a6;font-size:13px;text-align:center;padding:10px 0;}' +
+      '.xpro-owo-modal{width:min(560px,100%);}' +
+      '.xpro-owo-hint{font-size:12px;color:#8a94a6;margin-bottom:10px;line-height:1.5;}' +
+      '.xpro-owo-folders{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;}' +
+      '.xpro-owo-folder{border:1px solid #d8dee8;background:#fff;color:#4b5563;' +
+      'padding:4px 12px;border-radius:999px;cursor:pointer;font-size:13px;transition:all .18s;font-family:inherit;}' +
+      '.xpro-owo-folder:hover{border-color:#1890ff;color:#1890ff;}' +
+      '.xpro-owo-folder.active{background:#1890ff;border-color:#1890ff;color:#fff;font-weight:600;}' +
+      '.xpro-owo-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;}' +
+      '.xpro-owo-item{display:flex;align-items:center;justify-content:center;aspect-ratio:1;padding:6px;' +
+      'background:#fafbfc;border:1px solid #eef1f5;border-radius:8px;cursor:pointer;' +
+      'color:#374151;font-size:20px;line-height:1;font-family:inherit;' +
+      'transition:background .15s,border-color .15s,transform .15s;}' +
+      '.xpro-owo-item:hover{background:#f4f8ff;border-color:#1890ff;transform:translateY(-1px);}' +
+      '.xpro-owo-item img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none;}' +
+      '.xpro-owo-empty{grid-column:1/-1;padding:24px 0;text-align:center;color:#8a94a6;font-size:13px;}' +
+      /* Markdown 扩展语法按钮行：独立一行换行显示在 #wmd-button-bar 下方，风格与原生 wmd-button 保持一致 */
+      '#wmd-button-bar{flex-wrap:wrap;}' +
+      '#wmd-button-bar .xpro-md-row{flex:0 0 100%;display:flex;align-items:center;' +
+      'list-style:none;margin:4px 0 0;padding:0;height:26px;line-height:1;}' +
+      '#wmd-button-bar .xpro-md-row li{display:inline-block;margin-right:4px;padding:3px;' +
+      'cursor:pointer;vertical-align:middle;border-radius:2px;}' +
+      '#wmd-button-bar .xpro-md-row li:hover{background-color:#E9E9E6;}' +
+      '#wmd-button-bar .xpro-md-row li span{display:block;width:auto;height:20px;line-height:20px;' +
+      'padding:0 4px;font-size:12px;color:#444;white-space:nowrap;background:none;user-select:none;}' +
+      '#wmd-button-bar .xpro-md-row li:hover span{color:#000;}' +
+      '#wmd-button-row.wmd-visualhide ~ .xpro-md-row{visibility:hidden;}' +
+      /* 扩展语法输入弹窗（沿用原生 wmd-prompt-dialog 样式） */
+      '.wmd-prompt-dialog.xpro-md-dialog{margin-top:0;margin-left:0;transform:translate(-50%,-50%);' +
+      'max-height:90vh;overflow-y:auto;}' +
+      '.wmd-prompt-dialog.xpro-md-dialog .xpro-md-field{margin-bottom:10px;}' +
+      '.wmd-prompt-dialog.xpro-md-dialog .xpro-md-field label{' +
+      'display:block;margin-bottom:4px;font-size:12px;font-weight:600;color:#444;}' +
+      '.wmd-prompt-dialog.xpro-md-dialog .xpro-md-field input[type="text"],' +
+      '.wmd-prompt-dialog.xpro-md-dialog .xpro-md-field select,' +
+      '.wmd-prompt-dialog.xpro-md-dialog .xpro-md-field textarea{' +
+      'width:100%;margin-bottom:0;box-sizing:border-box;}' +
+      '.wmd-prompt-dialog.xpro-md-dialog .xpro-md-field textarea{' +
+      'min-height:84px;line-height:1.6;resize:vertical;}';
     document.head.appendChild(style);
   }
 
@@ -113,6 +151,35 @@
   function contentValue(v, sel) {
     var c = (v.content || '').trim();
     return c !== '' ? c : (sel && sel.trim() !== '' ? sel.trim() : '内容');
+  }
+
+  function nextFootnoteLabel() {
+    var ta = state.textarea;
+    var max = 0;
+    if (ta) {
+      var re = /\[\^(\d+)\]/g;
+      var m;
+      while ((m = re.exec(ta.value)) !== null) {
+        var n = parseInt(m[1], 10);
+        if (n > max) {
+          max = n;
+        }
+      }
+    }
+    return String(max + 1);
+  }
+
+  function footnoteLabel(raw) {
+    var label = String(raw || '').trim().replace(/[\[\]\s]+/g, '');
+    return label !== '' ? label : nextFootnoteLabel();
+  }
+
+  function footnoteContent(raw) {
+    var content = String(raw || '').trim();
+    if (content === '') {
+      content = '脚注内容';
+    }
+    return content.replace(/\r?\n+/g, '<br>');
   }
 
   var SHORTCODES = {
@@ -221,6 +288,17 @@
         return '[alert' + (a ? ' ' + a : '') + ']' + contentValue(v, sel) + '[/alert]';
       }
     },
+    reply: {
+      label: '回复可见',
+      desc: '评论文章后可见的内容',
+      fields: [
+        { name: 'content', label: '隐藏内容', type: 'textarea', def: '评论后可见的内容',
+          help: '读者发表评论（审核通过）后可见，支持 Markdown 与短代码' }
+      ],
+      build: function (v, sel) {
+        return '[reply]' + contentValue(v, sel) + '[/reply]';
+      }
+    },
     progress: {
       label: '进度条',
       desc: '技能/进度展示',
@@ -256,6 +334,23 @@
           imgs = ['![](https://example.com/1.jpg)'];
         }
         return '[gallery' + (a ? ' ' + a : '') + ']\n' + imgs.join('\n') + '\n[/gallery]';
+      }
+    },
+    livephoto: {
+      label: 'Live Photo',
+      desc: 'Apple Live Photo 或 Android Motion Photo 动态照片',
+      fields: [
+        { name: 'type', label: '类型', type: 'select', def: 'apple',
+          options: [['apple', 'Apple Live Photo（图片 + 视频）'], ['motion', 'Android Motion Photo（内嵌视频的单张图片）']] },
+        { name: 'photo', label: '图片地址', type: 'text', def: 'https://example.com/photo.jpg' },
+        { name: 'video', label: '视频地址', type: 'text', ph: 'https://example.com/photo.mov',
+          showIf: function (v) { return v.type === 'apple'; } },
+        { name: 'ratio', label: '宽高比（可选，如 4/3、9/16）', type: 'text', ph: '默认 4/3' }
+      ],
+      build: function (v) {
+        var photo = String(v.photo || '').trim() || 'https://example.com/photo.jpg';
+        var a = buildAttrs([['photo', photo], ['video', v.type === 'apple' ? String(v.video || '').trim() : ''], ['ratio', String(v.ratio || '').trim()]]);
+        return '[livephoto' + (a ? ' ' + a : '') + ']';
       }
     },
     download: {
@@ -295,6 +390,98 @@
           return '[bilibili bv="' + v.bv + '"]';
         }
         return '[bilibili av="' + (v.av || '') + '"]';
+      }
+    },
+    video: {
+      label: '视频卡片',
+      desc: '支持单视频、多集视频和多线路视频；H5 支持 mp4 / webm / m3u8，B站 / YouTube 链接自动生成 iframe 卡片',
+      fields: [
+        { name: 'mode', label: '视频形式', type: 'select', def: 'single',
+          options: [
+            ['single', '单视频（单集单线路）'],
+            ['episodes', '多集视频（单线路多集）'],
+            ['routes', '多线路视频（可多线路多集）']
+          ],
+          help: '先选择视频形式，下方会显示对应的填写区域' },
+        { name: 'title', label: '卡片标题', type: 'text', def: '视频标题' },
+        { name: 'src', label: '视频地址', type: 'text', ph: 'mp4 / webm / m3u8 或 B站 / YouTube 链接',
+          showIf: function (v) { return v.mode === 'single'; },
+          help: '填写 B站 / YouTube 链接会自动生成 iframe 卡片' },
+        { name: 'poster', label: '默认封面图（可选）', type: 'text', ph: '不填写则显示视频首帧',
+          help: '设置了封面只显示封面；分集单独封面优先于默认封面' }
+      ],
+      repeats: [
+        {
+          name: 'episodes',
+          addText: '分集列表（多集视频）',
+          desc: '每条分集生成一个 [episode] 标签，地址留空的条目会被忽略',
+          showIf: function (v) { return v.mode === 'episodes'; },
+          fields: [
+            { name: 'label', label: '分集名称', type: 'text', def: '第 1 集' },
+            { name: 'src', label: '分集地址', type: 'text', ph: 'mp4 / webm / m3u8 或 B站 / YouTube 链接' },
+            { name: 'poster', label: '分集封面（可选）', type: 'text', ph: '不填写则使用默认封面或视频首帧' }
+          ]
+        },
+        {
+          name: 'routes',
+          addText: '线路与分集列表（多线路视频）',
+          desc: '相同「线路名称」的分集会合并到同一个 [route] 中，例如分别填 哔哩哔哩 / YouTube / MP4 / WebM',
+          showIf: function (v) { return v.mode === 'routes'; },
+          fields: [
+            { name: 'route', label: '线路名称', type: 'text', ph: '如 哔哩哔哩 / YouTube / MP4 / WebM' },
+            { name: 'label', label: '分集名称', type: 'text', def: '第 1 集' },
+            { name: 'src', label: '视频地址', type: 'text', ph: 'mp4 / webm / m3u8 或 B站 / YouTube 链接' },
+            { name: 'poster', label: '分集封面（可选）', type: 'text', ph: '不填写则使用默认封面或视频首帧' }
+          ]
+        }
+      ],
+      build: function (v) {
+        var cleanItem = function (it) {
+          return {
+            route: String(it.route || '').trim(),
+            label: String(it.label || '').trim(),
+            src: String(it.src || '').trim(),
+            poster: String(it.poster || '').trim()
+          };
+        };
+        var episodeLine = function (it) {
+          var ea = buildAttrs([['label', it.label], ['src', it.src], ['poster', it.poster]]);
+          return '[episode' + (ea ? ' ' + ea : '') + ']';
+        };
+        var headAttrs = buildAttrs([['title', v.title], ['poster', v.poster]]);
+        var head = '[video' + (headAttrs ? ' ' + headAttrs : '') + ']';
+
+        if (v.mode === 'episodes') {
+          var eps = (v.episodes || []).map(cleanItem).filter(function (it) { return it.src !== ''; });
+          if (eps.length) {
+            return head + '\n' + eps.map(episodeLine).join('\n') + '\n[/video]';
+          }
+        } else if (v.mode === 'routes') {
+          var items = (v.routes || []).map(cleanItem).filter(function (it) { return it.src !== ''; });
+          if (items.length) {
+            var order = [];
+            var map = {};
+            var lastRoute = '';
+            items.forEach(function (it) {
+              var name = it.route || lastRoute || '线路 1';
+              lastRoute = name;
+              if (!map[name]) {
+                map[name] = [];
+                order.push(name);
+              }
+              map[name].push(it);
+            });
+            if (order.length === 1) {
+              return head + '\n' + map[order[0]].map(episodeLine).join('\n') + '\n[/video]';
+            }
+            var blocks = order.map(function (name) {
+              return '[route label="' + name + '"]\n' + map[name].map(episodeLine).join('\n') + '\n[/route]';
+            });
+            return head + '\n' + blocks.join('\n') + '\n[/video]';
+          }
+        }
+        var single = buildAttrs([['title', v.title], ['src', v.src], ['poster', v.poster]]);
+        return '[video' + (single ? ' ' + single : '') + ']';
       }
     },
     music: {
@@ -351,7 +538,17 @@
     textarea: null,
     modal: null,
     form: null,
-    preview: null
+    preview: null,
+    repeatGroups: []
+  };
+
+  var owoState = {
+    modal: null,
+    folders: null,
+    grid: null,
+    loaded: false,
+    loading: false,
+    data: null
   };
 
   function getSelection() {
@@ -424,13 +621,56 @@
     container.appendChild(item);
   }
 
+  function getRepeatDefs(def) {
+    if (def.repeats) {
+      return def.repeats.map(function (group, idx) {
+        return {
+          name: group.name || ('items' + (idx || '')),
+          addText: group.addText,
+          desc: group.desc,
+          fields: group.fields,
+          showIf: group.showIf
+        };
+      });
+    }
+    if (def.repeat) {
+      return [{
+        name: def.repeat.name || 'items',
+        addText: def.repeat.addText,
+        desc: def.repeat.desc,
+        fields: def.repeat.fields,
+        showIf: def.repeat.showIf
+      }];
+    }
+    return [];
+  }
+
+  function renderRepeatGroup(repeat) {
+    var wrap = el('div', { class: 'xpro-sc-repeat-group', 'data-repeat': repeat.name });
+    var head = el('div', { class: 'xpro-sc-repeat-head' });
+    head.appendChild(el('label', {}, [repeat.addText || '添加条目']));
+    var list = el('div', { class: 'xpro-sc-repeat-list' });
+    var addBtn = el('button', { class: 'xpro-sc-add-btn', type: 'button' }, ['+ 添加']);
+    addBtn.addEventListener('click', function () {
+      renderRepeatItem(list, repeat, {}, list.children.length);
+      state.form.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    head.appendChild(addBtn);
+    wrap.appendChild(head);
+    if (repeat.desc) wrap.appendChild(el('span', { class: 'xpro-sc-help' }, [repeat.desc]));
+    wrap.appendChild(list);
+    renderRepeatItem(list, repeat, {}, 0);
+    state.repeatGroups.push({ def: repeat, wrap: wrap, list: list });
+    return wrap;
+  }
+
   function renderForm() {
     var def = SHORTCODES[state.type];
     state.form.innerHTML = '';
+    state.repeatGroups = [];
     if (!def) return;
 
     var defs = def.fields || [];
-    var repeat = def.repeat || null;
 
     defs.forEach(function (f) {
       var wrap = fieldEl(f, f.def);
@@ -438,21 +678,10 @@
       state.form.appendChild(wrap);
     });
 
-    if (repeat) {
-      var head = el('div', { class: 'xpro-sc-repeat-head' });
-      head.appendChild(el('label', {}, [repeat.addText || '添加条目']));
-      var addBtn = el('button', { class: 'xpro-sc-add-btn', type: 'button' }, ['+ 添加']);
-      addBtn.addEventListener('click', function () {
-        renderRepeatItem(list, repeat, {}, list.children.length);
-        state.form.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      head.appendChild(addBtn);
-      state.form.appendChild(head);
-
-      var list = el('div', { class: 'xpro-sc-repeat-list' });
-      state.form.appendChild(list);
-      renderRepeatItem(list, repeat, {}, 0);
-    }
+    getRepeatDefs(def).forEach(function (group) {
+      var wrap = renderRepeatGroup(group);
+      state.form.appendChild(wrap);
+    });
 
     state.form.addEventListener('input', function () {
       applyShowIf();
@@ -476,6 +705,11 @@
       });
       wrap.style.display = field && field.showIf && !field.showIf(values) ? 'none' : '';
     });
+    state.repeatGroups.forEach(function (group) {
+      if (group.def.showIf) {
+        group.wrap.style.display = group.def.showIf(values) ? '' : 'none';
+      }
+    });
   }
 
   function collectValues() {
@@ -487,11 +721,11 @@
       if (f.type === 'checkbox') values[f.name] = input.checked;
       else values[f.name] = input.value.trim();
     });
-    if (def.repeat) {
+    state.repeatGroups.forEach(function (group) {
       var items = [];
-      Array.prototype.forEach.call(state.form.querySelectorAll('.xpro-sc-repeat-item'), function (item) {
+      Array.prototype.forEach.call(group.list.querySelectorAll('.xpro-sc-repeat-item'), function (item) {
         var it = {};
-        def.repeat.fields.forEach(function (f) {
+        group.def.fields.forEach(function (f) {
           var input = item.querySelector('[name="' + f.name + '"]');
           if (!input) return;
           if (f.type === 'checkbox') it[f.name] = input.checked;
@@ -499,8 +733,8 @@
         });
         items.push(it);
       });
-      values.items = items;
-    }
+      values[group.def.name] = items;
+    });
     return values;
   }
 
@@ -514,6 +748,12 @@
   function insertCode() {
     var ta = state.textarea;
     if (!ta) return;
+    var def = SHORTCODES[state.type];
+    if (def && typeof def.insert === 'function') {
+      def.insert(collectValues());
+      close();
+      return;
+    }
     var code = state.preview.value;
     var start = ta.selectionStart;
     var end = ta.selectionEnd;
@@ -602,12 +842,577 @@
     state.preview = preview;
   }
 
+  /* ==================== owo 表情选择器 ==================== */
+  function getOwoConfig() {
+    var cfg = window.XPRO_EDITOR_OWO || {};
+    var themeUrl = String(cfg.themeUrl || '').replace(/\/+$/, '');
+    if (!themeUrl) {
+      var scripts = document.getElementsByTagName('script');
+      for (var i = 0; i < scripts.length; i++) {
+        var src = scripts[i].getAttribute('src') || '';
+        var idx = src.indexOf('/libs/libs.js');
+        if (idx !== -1) {
+          themeUrl = src.substring(0, idx);
+          break;
+        }
+      }
+    }
+    return {
+      api: String(cfg.api || '') || (themeUrl ? themeUrl + '/libs/OwoApi.php' : ''),
+      cdn: String(cfg.cdn || 'bilibili'),
+      themeUrl: themeUrl
+    };
+  }
+
+  function resolveOwoSrc(item) {
+    if (!item) return '';
+    var cfg = getOwoConfig();
+    var icon = '';
+    if (typeof item === 'string') {
+      icon = item;
+    } else {
+      icon = item.icon || item.upyun || '';
+    }
+    var iconPath = String(icon || '');
+    if (!iconPath) return '';
+    if (/^(?:https?:)?\/\//i.test(iconPath) || iconPath.charAt(0) === '/') {
+      return iconPath;
+    }
+    return cfg.themeUrl + '/' + iconPath.replace(/^\/+/, '');
+  }
+
+  function insertTextAtCursor(text) {
+    if (!text) return;
+    var ta = state.textarea;
+    if (!ta) return;
+    var start = typeof ta.selectionStart === 'number' ? ta.selectionStart : ta.value.length;
+    var end = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : ta.value.length;
+    ta.value = ta.value.substring(0, start) + text + ta.value.substring(end);
+    var pos = start + text.length;
+    try {
+      ta.setSelectionRange(pos, pos);
+    } catch (e) { /* 忽略 */ }
+    ta.focus();
+    try {
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    } catch (e) { /* 忽略 */ }
+  }
+
+  /* ==================== Markdown 工具栏按钮（任务列表 / 脚注 / 目录树） ==================== */
+  var mdDialog = null;
+  var mdDialogBackground = null;
+  var mdDialogKeyHandler = null;
+
+  function closeMdDialog() {
+    if (mdDialog && mdDialog.parentNode) {
+      mdDialog.parentNode.removeChild(mdDialog);
+    }
+    if (mdDialogBackground && mdDialogBackground.parentNode) {
+      mdDialogBackground.parentNode.removeChild(mdDialogBackground);
+    }
+    if (mdDialogKeyHandler) {
+      document.removeEventListener('keydown', mdDialogKeyHandler);
+      mdDialogKeyHandler = null;
+    }
+    mdDialog = null;
+    mdDialogBackground = null;
+  }
+
+  function openMdDialog(options) {
+    closeMdDialog();
+    var ta = state.textarea;
+    if (!ta) return;
+
+    var background = document.createElement('div');
+    background.className = 'wmd-prompt-background';
+    background.style.position = 'fixed';
+    background.style.left = '0';
+    background.style.top = '0';
+    background.style.width = '100%';
+    background.style.height = '100%';
+    background.style.zIndex = '1000';
+    background.style.opacity = '0.5';
+    background.style.backgroundColor = '#000';
+    document.body.appendChild(background);
+
+    var dialog = document.createElement('div');
+    dialog.className = 'wmd-prompt-dialog xpro-md-dialog';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+
+    var head = document.createElement('div');
+    head.innerHTML = '<p><b>' + options.title + '</b></p><p>' + options.desc + '</p>';
+    dialog.appendChild(head);
+
+    var form = document.createElement('form');
+    form.innerHTML = options.fields;
+    dialog.appendChild(form);
+
+    var confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'btn btn-s primary';
+    confirmBtn.innerHTML = '确定';
+    form.appendChild(confirmBtn);
+
+    var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-s';
+    cancelBtn.innerHTML = '取消';
+    form.appendChild(cancelBtn);
+
+    function submit() {
+      var values = options.collect ? options.collect(form) : {};
+      closeMdDialog();
+      if (options.onConfirm) {
+        options.onConfirm(values);
+      }
+    }
+
+    confirmBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      submit();
+    });
+    cancelBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      closeMdDialog();
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      submit();
+    });
+
+    mdDialogKeyHandler = function (e) {
+      var key = e.keyCode || e.which;
+      if (key === 27) {
+        closeMdDialog();
+      }
+    };
+    document.addEventListener('keydown', mdDialogKeyHandler);
+
+    mdDialog = dialog;
+    mdDialogBackground = background;
+    document.body.appendChild(dialog);
+
+    if (options.init) {
+      options.init(form);
+    }
+
+    var focusEl = form.querySelector(options.focus || 'input[type="text"], textarea');
+    if (focusEl) {
+      focusEl.focus();
+      if (typeof focusEl.select === 'function') {
+        try {
+          focusEl.select();
+        } catch (e) { /* 忽略 */ }
+      }
+    }
+  }
+
+  function openTaskDialog() {
+    openMdDialog({
+      title: '插入任务列表',
+      desc: '每行输入一个任务，可设置勾选状态',
+      fields:
+        '<div class="xpro-md-field">' +
+          '<label for="xpro-md-task-status">状态</label>' +
+          '<select id="xpro-md-task-status" name="status">' +
+            '<option value="">未完成</option>' +
+            '<option value="x">已完成</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="xpro-md-field">' +
+          '<label for="xpro-md-task-content">任务内容（每行一个任务）</label>' +
+          '<textarea id="xpro-md-task-content" name="content">任务内容</textarea>' +
+        '</div>',
+      focus: '#xpro-md-task-content',
+      collect: function (form) {
+        return {
+          status: form.querySelector('[name="status"]').value,
+          content: form.querySelector('[name="content"]').value
+        };
+      },
+      onConfirm: function (values) {
+        var mark = values.status === 'x' ? 'x' : ' ';
+        var raw = String(values.content || '').trim();
+        if (raw === '') {
+          var sel = getSelection();
+          raw = sel && sel.trim() !== '' ? sel.trim() : '任务内容';
+        }
+        var lines = raw.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+        if (!lines.length) {
+          lines = ['任务内容'];
+        }
+        var code = lines.map(function (l) { return '- [' + mark + '] ' + l; }).join('\n');
+        insertTextAtCursor(code);
+      }
+    });
+  }
+
+  function openFootnoteDialog() {
+    openMdDialog({
+      title: '插入脚注',
+      desc: '引用将插入到光标处，脚注定义追加到正文末尾',
+      fields:
+        '<div class="xpro-md-field">' +
+          '<label for="xpro-md-footnote-label">脚注标记（可选，留空自动编号）</label>' +
+          '<input type="text" id="xpro-md-footnote-label" name="label" placeholder="如 1 或 note">' +
+        '</div>' +
+        '<div class="xpro-md-field">' +
+          '<label for="xpro-md-footnote-content">脚注内容</label>' +
+          '<textarea id="xpro-md-footnote-content" name="content">脚注内容</textarea>' +
+        '</div>',
+      focus: '#xpro-md-footnote-content',
+      collect: function (form) {
+        return {
+          label: form.querySelector('[name="label"]').value,
+          content: form.querySelector('[name="content"]').value
+        };
+      },
+      onConfirm: function (values) {
+        var ta = state.textarea;
+        if (!ta) return;
+        var label = footnoteLabel(values.label);
+        var content = footnoteContent(values.content);
+        var ref = '[^' + label + ']';
+        var def = '[^' + label + ']: ' + content;
+        var value = ta.value;
+        var start = ta.selectionStart;
+        var end = ta.selectionEnd;
+        var updated = value.substring(0, start) + ref + value.substring(end);
+        var trimmed = updated.replace(/\s+$/, '');
+        updated = trimmed + (trimmed === '' ? '' : '\n\n') + def + '\n';
+        ta.value = updated;
+        var pos = start + ref.length;
+        ta.setSelectionRange(pos, pos);
+        ta.focus();
+        try {
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        } catch (e) { /* 忽略 */ }
+      }
+    });
+  }
+
+  function openSupSubDialog(kind) {
+    var isSup = kind === 'sup';
+    var sel = getSelection().trim().replace(/\s+/g, '');
+    var defaultContent = sel !== '' ? sel : (isSup ? '上标内容' : '下标内容');
+    var mark = isSup ? '^' : '~';
+    openMdDialog({
+      title: isSup ? '插入上标' : '插入下标',
+      desc: '输入内容（不能包含空格）',
+      fields:
+        '<div class="xpro-md-field">' +
+          '<label for="xpro-md-supsub-content">' + (isSup ? '上标内容' : '下标内容') + '</label>' +
+          '<input type="text" id="xpro-md-supsub-content" name="content">' +
+        '</div>',
+      focus: '#xpro-md-supsub-content',
+      init: function (form) {
+        var input = form.querySelector('[name="content"]');
+        if (input) {
+          input.value = defaultContent;
+        }
+      },
+      collect: function (form) {
+        return { content: form.querySelector('[name="content"]').value };
+      },
+      onConfirm: function (values) {
+        var content = String(values.content || '').trim().replace(/\s+/g, '');
+        if (content === '') {
+          content = isSup ? '上标内容' : '下标内容';
+        }
+        insertTextAtCursor(mark + content + mark);
+      }
+    });
+  }
+
+  function openDefinitionListDialog() {
+    openMdDialog({
+      title: '插入定义列表',
+      desc: '每行输入一个术语和定义，生成定义列表',
+      fields:
+        '<div class="xpro-md-field">' +
+          '<label for="xpro-md-deflist-terms">术语（每行一个术语）</label>' +
+          '<textarea id="xpro-md-deflist-terms" name="terms">术语</textarea>' +
+        '</div>' +
+        '<div class="xpro-md-field">' +
+          '<label for="xpro-md-deflist-defs">定义（每行一个定义）</label>' +
+          '<textarea id="xpro-md-deflist-defs" name="defs">定义内容</textarea>' +
+        '</div>',
+      focus: '#xpro-md-deflist-terms',
+      collect: function (form) {
+        return {
+          terms: form.querySelector('[name="terms"]').value,
+          defs: form.querySelector('[name="defs"]').value
+        };
+      },
+      onConfirm: function (values) {
+        var terms = String(values.terms || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+        var defs = String(values.defs || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+        if (!terms.length) {
+          terms = ['术语'];
+        }
+        if (!defs.length) {
+          defs = ['定义内容'];
+        }
+        var lines = terms.concat(defs.map(function (d) { return ': ' + d; }));
+        insertTextAtCursor(lines.join('\n'));
+      }
+    });
+  }
+
+  function createToolbarButton(id, title, text, onClick) {
+    var li = document.createElement('li');
+    li.className = 'wmd-button xpro-md-tool';
+    li.id = id;
+    li.title = title;
+    var span = document.createElement('span');
+    span.textContent = text;
+    li.appendChild(span);
+    li.addEventListener('click', function (e) {
+      e.preventDefault();
+      onClick();
+    });
+    return li;
+  }
+
+  function injectMarkdownToolbar() {
+    if (!state.textarea) return true;
+    var bar = document.getElementById('wmd-button-bar');
+    var nativeRow = document.getElementById('wmd-button-row') || document.querySelector('#wmd-button-bar .wmd-button-row');
+    if (!bar || !nativeRow) return false;
+    if (document.getElementById('xpro-md-row')) return true;
+    var row = document.createElement('ul');
+    row.id = 'xpro-md-row';
+    row.className = 'xpro-md-row';
+    row.appendChild(createToolbarButton('xpro-md-sup-button', '上标', '上标', function () {
+      openSupSubDialog('sup');
+    }));
+    row.appendChild(createToolbarButton('xpro-md-sub-button', '下标', '下标', function () {
+      openSupSubDialog('sub');
+    }));
+    row.appendChild(createToolbarButton('xpro-md-deflist-button', '定义列表', '定义列表', openDefinitionListDialog));
+    row.appendChild(createToolbarButton('xpro-md-task-button', '任务列表', '任务列表', openTaskDialog));
+    row.appendChild(createToolbarButton('xpro-md-footnote-button', '脚注', '脚注', openFootnoteDialog));
+    row.appendChild(createToolbarButton('xpro-md-toc-button', '目录树', '目录树', function () {
+      insertTextAtCursor('[toc]');
+    }));
+    bar.appendChild(row);
+    return true;
+  }
+
+  function watchMarkdownToolbar() {
+    if (injectMarkdownToolbar()) return;
+    if (typeof MutationObserver === 'undefined') {
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries++;
+        if (injectMarkdownToolbar() || tries >= 100) {
+          clearInterval(timer);
+        }
+      }, 100);
+      return;
+    }
+    var observer = new MutationObserver(function () {
+      if (injectMarkdownToolbar()) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function owoMessage(text) {
+    if (!owoState.grid) return;
+    owoState.grid.innerHTML = '';
+    owoState.grid.appendChild(el('div', { class: 'xpro-owo-empty' }, [text]));
+  }
+
+  function renderOwoFolder(folder) {
+    if (!owoState.data || !owoState.data[folder]) return;
+    var pkg = owoState.data[folder];
+    var items = pkg && pkg.container && pkg.container.length ? pkg.container : [];
+    var type = pkg && pkg.type ? pkg.type : 'image';
+    Array.prototype.forEach.call(owoState.folders.querySelectorAll('.xpro-owo-folder'), function (btn) {
+      var active = btn.getAttribute('data-folder') === folder;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    owoState.grid.innerHTML = '';
+    if (!items.length) {
+      owoMessage('暂无可用表情');
+      return;
+    }
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      if (!item || typeof item !== 'object') continue;
+      var text = item.text || '';
+      var value = item.data || '';
+      var btn = el('button', { class: 'xpro-owo-item', type: 'button' });
+      if (type === 'image') {
+        var img = document.createElement('img');
+        img.alt = text;
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.draggable = false;
+        img.referrerPolicy = 'no-referrer';
+        img.src = resolveOwoSrc(item);
+        btn.appendChild(img);
+        if (!value) {
+          value = text ? '::(' + text + ')' : '';
+        }
+      } else {
+        btn.textContent = item.icon || text;
+        value = item.icon || text;
+      }
+      if (!value) continue;
+      btn.setAttribute('data-owo', value);
+      btn.setAttribute('title', text || value);
+      btn.setAttribute('aria-label', text || value);
+      frag.appendChild(btn);
+    }
+    owoState.grid.appendChild(frag);
+  }
+
+  function renderOwo(data) {
+    var folders = Object.keys(data);
+    owoState.data = data;
+    owoState.folders.innerHTML = '';
+    if (!folders.length) {
+      owoMessage('暂无可用表情');
+      return;
+    }
+    var frag = document.createDocumentFragment();
+    folders.forEach(function (folder, index) {
+      var btn = el('button', {
+        class: 'xpro-owo-folder' + (index === 0 ? ' active' : ''),
+        type: 'button',
+        'data-folder': folder,
+        role: 'tab',
+        'aria-selected': index === 0 ? 'true' : 'false'
+      }, [folder]);
+      frag.appendChild(btn);
+    });
+    owoState.folders.appendChild(frag);
+    renderOwoFolder(folders[0]);
+  }
+
+  function loadOwo() {
+    if (owoState.loaded || owoState.loading) return;
+    var cfg = getOwoConfig();
+    if (!cfg.api) {
+      owoMessage('未配置表情数据');
+      return;
+    }
+    owoState.loading = true;
+    owoMessage('加载中...');
+    fetch(cfg.api, { credentials: 'same-origin' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('Invalid OwO data');
+        }
+        owoState.loading = false;
+        owoState.loaded = true;
+        renderOwo(data);
+      })
+      .catch(function () {
+        owoState.loading = false;
+        owoMessage('表情加载失败，请重试');
+      });
+  }
+
+  function openOwo() {
+    if (!state.textarea || !owoState.modal) return;
+    owoState.modal.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    loadOwo();
+  }
+
+  function closeOwo() {
+    if (!owoState.modal) return;
+    owoState.modal.classList.remove('open');
+    document.body.style.overflow = '';
+  }
+
+  function buildOwoModal() {
+    var overlay = el('div', { class: 'xpro-sc-overlay', id: 'xpro-owo-overlay' });
+    var modal = el('div', { class: 'xpro-sc-modal xpro-owo-modal' });
+
+    var head = el('div', { class: 'xpro-sc-head' });
+    head.appendChild(el('h3', {}, ['插入 owo 表情']));
+    var closeBtn = el('button', { class: 'xpro-sc-close', type: 'button', title: '关闭', html: '&times;' });
+    closeBtn.addEventListener('click', closeOwo);
+    head.appendChild(closeBtn);
+    modal.appendChild(head);
+
+    var body = el('div', { class: 'xpro-sc-body' });
+    body.appendChild(el('div', { class: 'xpro-owo-hint' }, ['点击表情即可插入到编辑器光标处']));
+    var folders = el('div', { class: 'xpro-owo-folders', role: 'tablist', 'aria-label': 'owo 表情分组' });
+    var grid = el('div', { class: 'xpro-owo-grid' });
+    body.appendChild(folders);
+    body.appendChild(grid);
+    modal.appendChild(body);
+
+    var foot = el('div', { class: 'xpro-sc-foot' });
+    var closeFootBtn = el('button', { class: 'xpro-sc-btn', type: 'button' }, ['关闭']);
+    closeFootBtn.addEventListener('click', closeOwo);
+    foot.appendChild(closeFootBtn);
+    modal.appendChild(foot);
+
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) closeOwo();
+    });
+    folders.addEventListener('click', function (e) {
+      var target = e.target;
+      if (!target || !target.closest) return;
+      var folderBtn = target.closest('.xpro-owo-folder');
+      if (folderBtn && folders.contains(folderBtn)) {
+        e.preventDefault();
+        renderOwoFolder(folderBtn.getAttribute('data-folder'));
+      }
+    });
+    grid.addEventListener('click', function (e) {
+      var target = e.target;
+      if (!target || !target.closest) return;
+      var owoBtn = target.closest('.xpro-owo-item');
+      if (!owoBtn || !grid.contains(owoBtn)) return;
+      e.preventDefault();
+      var shortcode = owoBtn.getAttribute('data-owo') || '';
+      if (!shortcode) return;
+      insertTextAtCursor(shortcode);
+      closeOwo();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && overlay.classList.contains('open')) closeOwo();
+    });
+
+    owoState.modal = overlay;
+    owoState.folders = folders;
+    owoState.grid = grid;
+  }
+
   function init() {
     state.textarea = document.querySelector('textarea#text');
     if (!state.textarea) {
       return;
     }
     buildModal();
+    buildOwoModal();
+
+    function createOwoButton(tag, attrs) {
+      var btn = el(tag, attrs, ['owo 表情']);
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        openOwo();
+      });
+      return btn;
+    }
 
     /* 独立按钮：位于 #wmd-button-bar 之上、.mono url-slug 之下 */
     var slugRow = document.querySelector('.mono.url-slug');
@@ -618,6 +1423,11 @@
         open();
       });
       slugRow.insertAdjacentElement('afterend', fab);
+      fab.insertAdjacentElement('afterend', createOwoButton('button', {
+        type: 'button',
+        id: 'xpro-owo-fab',
+        title: '插入 owo 表情'
+      }));
     } else {
       /* 兜底：WMD 编辑器工具栏 */
       var row = document.getElementById('wmd-button-row') ||
@@ -629,13 +1439,22 @@
           open();
         });
         row.appendChild(fab);
+        row.appendChild(createOwoButton('li', {
+          class: 'wmd-button',
+          id: 'xpro-owo-fab',
+          title: '插入 owo 表情'
+        }));
       }
     }
+
+    watchMarkdownToolbar();
 
     window.XProShortcodeHelper = {
       open: open,
       close: close,
       insert: insertCode,
+      openOwo: openOwo,
+      closeOwo: closeOwo,
       types: Object.keys(SHORTCODES)
     };
   }

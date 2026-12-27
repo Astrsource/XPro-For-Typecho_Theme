@@ -42,6 +42,7 @@ class Backup
                 $backupTime = (int) $timeRow['value'];
             }
         }
+        $hasCustomBackup = is_file(self::getCustomBackupFile());
 
         $options = Helper::options();
         $actionUrl = Typecho_Common::url('options-theme.php', $options->adminUrl);
@@ -61,12 +62,19 @@ class Backup
                     if ($backupTime > 0) {
                         echo '（最近备份：' . date('Y-m-d H:i:s', $backupTime) . '）';
                     }
+                    if ($hasCustomBackup) {
+                        echo '，包含自定义表情备份';
+                    }
                     echo '，可进行还原或删除操作。';
                 } else {
                     echo '暂无备份数据，请先执行备份。';
                 }
                 ?>
             </p>
+            <p style="margin:6px 0 0;font-size:12px;color:#999;">
+                备份内容包含主题设置；若已填写自定义表情，将同时复制一份自定义表情备份JSON文件，还原时一并恢复。
+            </p>
+            <p style="margin:6px 0 0;font-size:12px;color:#999;">注意：请确认 <strong>/libs/cache</strong> 目录有写入权限，一般为www用户，否则JSON备份将失败。</p>
         </div>
         <style>
             .backup-panel { background: transparent !important; border: none !important; border-radius: 0 !important; padding: 0 !important; margin-bottom: 0 !important; }
@@ -87,9 +95,9 @@ class Backup
                 var actionUrl = <?php echo json_encode($actionUrl, JSON_UNESCAPED_SLASHES); ?>;
                 window.backupAction = function(type) {
                     var msgs = {
-                        backup: '确定要备份当前模板设置吗？',
-                        restore: '警告：还原操作将覆盖当前主题配置，确定继续？',
-                        delete: '确定要删除已保存的备份数据吗？此操作不可恢复！'
+                        backup: '确定要备份当前模板设置吗？自定义表情不为空时将一并备份。',
+                        restore: '警告：还原操作将覆盖当前主题配置（含自定义表情备份），确定继续？',
+                        delete: '确定要删除已保存的备份数据吗？自定义表情备份也将一并删除，此操作不可恢复！'
                     };
                     if (!confirm(msgs[type])) return;
                     
@@ -179,7 +187,16 @@ class Backup
                         );
                     }
                     self::saveBackupTime($db, $backupTimeName);
-                    self::notify($exists ? '备份数据已更新' : '数据备份成功');
+                    $customStatus = self::backupCustomOwo();
+                    if ($customStatus === 'failed') {
+                        self::notify('备份数据已保存，但自定义表情备份失败，请检查目录写入权限', 'error');
+                        break;
+                    }
+                    $message = $exists ? '备份数据已更新' : '数据备份成功';
+                    if ($customStatus === 'backed') {
+                        $message .= '（含自定义表情）';
+                    }
+                    self::notify($message);
                     break;
 
                 case 'restore':
@@ -192,7 +209,11 @@ class Backup
                                 ->rows(['value' => $backup['value']])
                                 ->where('name = ?', $themeName)
                         );
-                        self::notify('数据恢复成功');
+                        $message = '数据恢复成功';
+                        if (self::restoreCustomOwo()) {
+                            $message .= '（含自定义表情）';
+                        }
+                        self::notify($message);
                     } else {
                         self::notify('数据库中没有当前主题的备份数据', 'error');
                     }
@@ -209,7 +230,8 @@ class Backup
                         $db->query(
                             $db->delete('table.options')->where('name = ?', $backupTimeName)
                         );
-                        self::notify('备份数据已删除');
+                        $customDeleted = self::deleteCustomOwoBackup();
+                        self::notify($customDeleted ? '备份数据已删除（含自定义表情）' : '备份数据已删除');
                     } else {
                         self::notify('数据库中没有当前主题的备份数据', 'error');
                     }
@@ -218,6 +240,77 @@ class Backup
         } catch (Exception $e) {
             self::notify('操作失败: ' . $e->getMessage(), 'error');
         }
+    }
+
+    /**
+     * 获取自定义表情备份文件路径
+     *
+     * @return string
+     */
+    private static function getCustomBackupFile(): string
+    {
+        return dirname(OwoHelper::getCustomJsonFile()) . '/custom.bf.json';
+    }
+
+    /**
+     * 备份自定义表情文件
+     *
+     * 自定义表情为空时不生成备份文件，并清理旧的自定义表情备份。
+     *
+     * @return string backed（已备份）、empty（自定义表情为空）、failed（复制失败）
+     */
+    private static function backupCustomOwo(): string
+    {
+        $customFile = OwoHelper::getCustomJsonFile();
+        $backupFile = self::getCustomBackupFile();
+
+        if (OwoHelper::getCustomJsonRaw() === '') {
+            if (is_file($backupFile)) {
+                @unlink($backupFile);
+            }
+            return 'empty';
+        }
+
+        $dir = dirname($backupFile);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+        if (is_file($customFile) && @copy($customFile, $backupFile)) {
+            return 'backed';
+        }
+        return 'failed';
+    }
+
+    /**
+     * 从备份文件还原自定义表情
+     *
+     * @return bool 是否还原了自定义表情
+     */
+    private static function restoreCustomOwo(): bool
+    {
+        $backupFile = self::getCustomBackupFile();
+        if (!is_file($backupFile)) {
+            return false;
+        }
+        $raw = @file_get_contents($backupFile);
+        if ($raw === false || trim($raw) === '') {
+            return false;
+        }
+        return OwoHelper::saveCustomJson($raw);
+    }
+
+    /**
+     * 删除自定义表情备份文件
+     *
+     * @return bool 是否删除了备份文件
+     */
+    private static function deleteCustomOwoBackup(): bool
+    {
+        $backupFile = self::getCustomBackupFile();
+        if (!is_file($backupFile)) {
+            return false;
+        }
+        return @unlink($backupFile);
     }
 
     /**

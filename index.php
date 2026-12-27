@@ -6,10 +6,12 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 
 /**
  * XPro Theme For Typecho
+ * 仿 Twitter/X 布局的三栏多彩主题
+ * 内置短代码、Live Photo 实况照片、音乐和视频解析API等功能
  *
  * @package XPro
  * @author Astrsource
- * @version v1.1.0
+ * @version 1.2.0
  * @link https://astrsource.com
  */
 
@@ -47,8 +49,9 @@ if (/*$this->is('index') && $this->getCurrentPage() == 1 &&*/ $noticeText) {
 }
 ?>
 <?php
+$carouselPersist = (string) ($this->options->carouselPersist ?? '1') !== '0';
 $carouselItems = XPro::parseCarousel();
-if (!empty($carouselItems)) {
+if (!empty($carouselItems) && ($carouselPersist || ($this->is('index') && $this->getCurrentPage() == 1))) {
     $carouselCount = count($carouselItems);
 ?>
 <!-- ==================== 首页轮播 ==================== -->
@@ -57,13 +60,13 @@ if (!empty($carouselItems)) {
         <?php foreach ($carouselItems as $idx => $item) {
             $isActive  = $idx === 0 ? ' active' : '';
             $slideAttr = $idx === 0 ? ' fetchpriority="high"' : ' loading="lazy"';
-            $noscreen  = rtrim((string) $this->options->themeUrl, '/')  .'/assets/images/noscreen.png';
+            $noscreen  = XPro::defaultPlaceholder();
             $pic       = $item['pic'] !== '' ? $item['pic'] : $noscreen;
             $url       = $item['url'] !== '' ? $item['url'] : '#';
             $badge     = $item['badge'] ?? '';
         ?>
         <div class="carousel-slide<?= $isActive; ?>">
-            <img src="<?php XPro::esc($pic); ?>" alt="轮播图：<?php XPro::esc($item['title']); ?>"<?= $slideAttr; ?>>
+            <img src="<?php XPro::esc($pic); ?>" alt="轮播图：<?php XPro::esc($item['title']); ?>" width="1110" height="600"<?= $slideAttr; ?>>
             <div class="carousel-caption">
                 <?php if ($badge !== '') { ?>
                 <span class="carousel-tag"><?php XPro::esc($badge); ?></span>
@@ -110,8 +113,8 @@ $this->pageNav(
         'wrapClass'    => 'pagination',
         'itemTag'      => '',
         'currentClass' => 'page-btn active',
-        'prevClass'    => 'page-btn',
-        'nextClass'    => 'page-btn',
+        'prevClass'    => 'page-btn prev-page',
+        'nextClass'    => 'page-btn next-page',
         'textClass'    => 'page-btn'
     ]
 );

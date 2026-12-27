@@ -61,13 +61,15 @@ class ThumbnailHelper
         }
 
         if (empty($img) && !empty($widget->content)) {
-            $img = self::extractFromHtml($widget->content);
+            $img = self::extractFromHtml(ReplyVisible::stripRenderedBlocks((string) $widget->content));
         }
 
         // Markdown 分支使用原文而非渲染后的 HTML：引用式图片 ![alt][ref] 渲染后
         // 为无扩展名 <img>，HTML 分支无法提取，原文中仍保留完整语法
         if (empty($img) && !empty($widget->text)) {
-            $img = self::extractFromMarkdown($widget->text);
+            $rawText = self::stripCodeBlocks((string) $widget->text);
+            $rawText = ReplyVisible::stripShortcodes($rawText);
+            $img = self::extractFromMarkdown($rawText);
         }
 
         if (!empty($img) && self::isBlocked($img)) {
@@ -147,11 +149,13 @@ class ThumbnailHelper
             return $images;
         }
 
-        if (!empty($widget->content)) {
-            $htmlImages = self::extractAllFromHtml($widget->content);
-            // Markdown 分支使用原文而非渲染后的 HTML：引用式图片 ![alt][ref] 渲染后
-            // 为无扩展名 <img>，HTML 分支无法提取，原文中仍保留完整语法
-            $mdImages   = !empty($widget->text) ? self::extractAllFromMarkdown($widget->text) : [];
+        $rawText = (string) ($widget->text ?? '');
+        if ($rawText !== '') {
+            // 列表卡片直接从原文提取图片，避免读取 $widget->content 触发 ContentFilter 短代码解析
+            $rawText    = self::stripCodeBlocks($rawText);
+            $rawText    = ReplyVisible::stripShortcodes($rawText);
+            $htmlImages = self::extractAllFromHtml($rawText);
+            $mdImages   = self::extractAllFromMarkdown($rawText);
             $images     = array_values(array_unique(array_merge($htmlImages, $mdImages)));
             if (!empty($images)) {
                 return $images;
@@ -414,12 +418,23 @@ class ThumbnailHelper
     {
         $ext = 'jpg|jpeg|gif|png|webp|bmp|avif';
 
-        if (preg_match('/<img[^>]*?\sdata-src=["\']([^"\']+?\.(?:' . $ext . '))(?:\?[^"\']*)?["\'][^>]*>/i', $content, $match)) {
-            return $match[1];
+        // 代码块/行内代码中的示例 <img> 不能作为正文图片提取
+        $content = self::stripCodeBlocks($content);
+
+        if (!preg_match_all('/<img[^>]*>/i', $content, $tags)) {
+            return null;
         }
 
-        if (preg_match('/<img[^>]*?\ssrc=["\']([^"\']+?\.(?:' . $ext . '))(?:\?[^"\']*)?["\'][^>]*>/i', $content, $match)) {
-            return $match[1];
+        foreach ($tags[0] as $tag) {
+            if (preg_match('/\sclass=["\'][^"\']*\bno-fancybox\b[^"\']*["\']/i', $tag)) {
+                continue;
+            }
+            if (preg_match('/\sdata-src=["\']([^"\']+?\.(?:' . $ext . '))(?:\?[^"\']*)?["\']/i', $tag, $match)) {
+                return $match[1];
+            }
+            if (preg_match('/\ssrc=["\']([^"\']+?\.(?:' . $ext . '))(?:\?[^"\']*)?["\']/i', $tag, $match)) {
+                return $match[1];
+            }
         }
 
         return null;
@@ -435,6 +450,9 @@ class ThumbnailHelper
     {
         $ext = 'jpg|jpeg|gif|png|webp|bmp|avif';
         $images = [];
+
+        // 代码块/行内代码中的示例 <img> 不能作为正文图片提取
+        $content = self::stripCodeBlocks($content);
 
         if (preg_match_all('/<img[^>]*>/i', $content, $tags)) {
             foreach ($tags[0] as $tag) {
@@ -459,6 +477,31 @@ class ThumbnailHelper
     }
 
     /**
+     * 移除代码块与行内代码，避免示例中的图片/短代码被当作真实正文图片提取
+     *
+     * 支持围栏代码块（``` / ~~~）、HTML `<pre>` / `<code>` 以及行内代码。
+     *
+     * @param string $content 原始 Markdown 或 HTML 内容
+     * @return string
+     */
+    private static function stripCodeBlocks(string $content): string
+    {
+        if ($content === '') {
+            return '';
+        }
+        // 围栏代码块：开闭围栏同类型同长度（允许缩进与语言标记）
+        $content = preg_replace('/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]*\1[ \t]*(?=\n|$)/m', ' ', $content) ?? $content;
+        // 兜底处理单行或未换行的围栏代码块
+        $content = preg_replace('/`{3,}[\s\S]*?`{3,}/', ' ', $content) ?? $content;
+        $content = preg_replace('/~{3,}[\s\S]*?~{3,}/', ' ', $content) ?? $content;
+        // HTML 代码块 / 行内 code 标签
+        $content = preg_replace('#<(pre|code)\b[^>]*>[\s\S]*?</\1>#i', ' ', $content) ?? $content;
+        // Markdown 行内代码
+        $content = preg_replace('/`[^`\n]*`/', ' ', $content) ?? $content;
+        return $content;
+    }
+
+    /**
      * 从 Markdown 提取首张有效图片
      *
      * 支持内联式 ![alt](url) 与引用式 ![alt][ref]（定义行在文末）。
@@ -469,6 +512,8 @@ class ThumbnailHelper
     private static function extractFromMarkdown(string $content): ?string
     {
         $ext = 'jpg|jpeg|gif|png|webp|bmp|avif';
+
+        $content = self::stripCodeBlocks($content);
 
         // 内联式图片 ![alt](url.ext)
         if (preg_match('/!\[.*?\]\((https?:\/\/[^)\s]+?\.(?:' . $ext . '))(?:\?[^)\s]*)?(?:\s+["\'].*?["\'])?\)/i', $content, $match)) {
@@ -501,6 +546,8 @@ class ThumbnailHelper
     {
         $ext = 'jpg|jpeg|gif|png|webp|bmp|avif';
         $images = [];
+
+        $content = self::stripCodeBlocks($content);
 
         // 内联式图片 ![alt](url.ext)
         if (preg_match_all('/!\[.*?\]\((https?:\/\/[^)\s]+?\.(?:' . $ext . '))(?:\?[^)\s]*)?(?:\s+["\'].*?["\'])?\)/i', $content, $matches)) {

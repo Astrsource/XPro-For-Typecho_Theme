@@ -10,7 +10,9 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  * @package XPro
  */
 
-$renderGallery = static function (array $cfg, string $title, $cid): void {
+$articleThumbEnabled = (string) ($this->options->articleThumbnail ?? '0') === '1';
+
+$renderGallery = static function (array $cfg, string $title, $cid) use ($articleThumbEnabled): void {
     if ($cfg['style'] === 'none' || empty($cfg['displayImages'])) {
         return;
     }
@@ -31,7 +33,23 @@ $renderGallery = static function (array $cfg, string $title, $cid): void {
     <div <?= $attrs ?>>
         <?php foreach ($images as $index => $url) {
             $caption    = $title . ' - 图 ' . ($index + 1);
-            $escapedUrl = XPro::esc($url, true);
+            $rawUrl     = (string) $url;
+            $displayUrl = $rawUrl;
+            $fullUrl    = $rawUrl;
+            if ($articleThumbEnabled && $rawUrl !== '') {
+                $thumbUrl = ThumbCache::thumbUrl($rawUrl, ThumbCache::DEFAULT_SIZE);
+                if ($thumbUrl !== '') {
+                    $displayUrl = $thumbUrl;
+                }
+                if (ThumbCache::isRemoteUrl($rawUrl)) {
+                    $proxyUrl = ThumbCache::fullUrl($rawUrl);
+                    if ($proxyUrl !== '') {
+                        $fullUrl = $proxyUrl;
+                    }
+                }
+            }
+            $escapedUrl = XPro::esc($fullUrl, true);
+            $escapedDisplayUrl = XPro::esc($displayUrl, true);
             $itemClass  = '';
             $itemAttrs  = '';
 
@@ -49,7 +67,7 @@ $renderGallery = static function (array $cfg, string $title, $cid): void {
         ?>
         <a href="<?= $escapedUrl ?>"<?= $classAttr ?><?= $itemAttrs ?> data-fancybox="<?= $group ?>" data-type="image" data-caption="<?php XPro::esc($caption); ?>">
             <figure>
-                <img src="<?= $escapedUrl ?>" alt="<?php XPro::esc($caption); ?>" loading="lazy" decoding="async">
+                <img src="<?= $escapedDisplayUrl ?>" alt="<?php XPro::esc($caption); ?>" loading="lazy" decoding="async" referrerpolicy="no-referrer">
                 <figcaption><?php XPro::esc($caption); ?></figcaption>
             </figure>
         </a>
@@ -63,7 +81,7 @@ $renderCard = static function ($post, array $cfg, bool $pinned = false) use ($re
     $author    = $post->author->screenName;
     $authorMail = $post->author->mail;
     $date      = XPro::formatDate((int) $post->created);
-    $excerpt   = XPro::excerpt((string) $post->content, 120);
+    $excerpt   = XPro::excerptFromRaw((string) $post->text, 120);
     $comments  = (int) ($post->commentsNum ?? 0);
     $likes     = (int) ($post->likes ?? 0);
     $views     = (int) ($post->views ?? 0);
@@ -107,6 +125,7 @@ $renderCard = static function ($post, array $cfg, bool $pinned = false) use ($re
 };
 
 XPro::applyStickyPagination($this);
+XPro::primeLikedStates($this);
 
 while ($this->next()) {
     $cfg = ThumbnailHelper::getCardImageConfig($this);

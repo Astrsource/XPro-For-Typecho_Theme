@@ -9,14 +9,31 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  *
  * @package XPro
  */
+
+$appearanceEnabled = (string) ($this->options->appearanceSettings ?? '0') === '1';
+$appearanceColors  = [
+    'blue'   => '蓝色',
+    'pink'   => '粉色',
+    'green'  => '绿色',
+    'purple' => '紫色',
+    'orange' => '橙色',
+    'yellow' => '黄色',
+];
+$appearanceLayouts = [
+    'boxed'       => ['label' => '盒子', 'title' => '盒子布局'],
+    'boxed-float' => ['label' => '浮动', 'title' => '盒子布局（浮动）'],
+    'full'        => ['label' => '全宽', 'title' => '全宽布局'],
+];
+$currentColor      = (string) ($this->options->themecolor ?? 'blue');
+$currentLayout     = (string) ($this->options->themelayout ?? 'boxed');
 ?>
-<nav class="site-navigation" role="navigation" aria-label="主导航">
+<nav class="site-navigation" aria-label="主导航">
   <!-- Logo 区域 -->
   <div class="nav-header">
     <div class="nav-brand">
       <a href=" <?php $this->options->siteUrl(); ?>">
-        <img src="<?php $this->options->logoUrl(); ?>" alt="<?php $this->options->title(); ?>" class="light-logo">
-        <img src="<?php $this->options->logoDarkUrl(); ?>" alt="<?php $this->options->title(); ?>" class="dark-logo">
+        <img src="<?php $this->options->logoUrl(); ?>" alt="<?php $this->options->title(); ?>" class="light-logo" fetchpriority=high width="auto" height="auto">
+        <img src="<?php $this->options->logoDarkUrl(); ?>" alt="<?php $this->options->title(); ?>" class="dark-logo" fetchpriority=high width="auto" height="auto">
       </a>
     </div>
     <!-- 移动端关闭菜单按钮 -->
@@ -32,7 +49,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
   </div>
 
   <!-- 导航菜单容器 -->
-  <div class="nav-wrapper" role="menubar">
+  <div class="nav-wrapper">
     <div class="nav-menu">
       <?php $this->options->sidebarMenu ? XPro::sidebarNav() : print '请在主题设置里的「侧边栏菜单」中添加菜单。'; ?>
     </div>
@@ -85,9 +102,9 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
   </div>
   <?php } ?>
 
-  <!-- 导航栏底部：主题切换 / 登录 / 搜索 -->
+  <!-- 导航栏底部：主题切换 /登录 / 搜索 -->
   <div class="nav-footer">
-    <button id="theme-toggle" class="icon-btn theme-toggle" aria-label="切换主题（亮色/暗色）">
+    <button id="theme-toggle" class="icon-btn theme-toggle" aria-label="切换主题（亮色/暗色）" title="切换主题">
       <!-- 太阳图标（亮色模式显示） -->
       <svg id="theme-sun" class="icon" aria-hidden="true" viewbox="0 0 24 24">
         <path d="M12 18C8.68629 18 6 15.3137 6 12C6 8.68629 8.68629 6 12 6C15.3137 6 18 8.68629 18 12C18 15.3137 15.3137 18 12 18ZM12 16C14.2091 16 16 14.2091 16 12C16 9.79086 14.2091 8 12 8C9.79086 8 8 9.79086 8 12C8 14.2091 9.79086 16 12 16ZM11 1H13V4H11V1ZM11 20H13V23H11V20ZM3.51472 4.92893L4.92893 3.51472L7.05025 5.63604L5.63604 7.05025L3.51472 4.92893ZM16.9497 18.364L18.364 16.9497L20.4853 19.0711L19.0711 20.4853L16.9497 18.364ZM19.0711 3.51472L20.4853 4.92893L18.364 7.05025L16.9497 5.63604L19.0711 3.51472ZM5.63604 16.9497L7.05025 18.364L4.92893 20.4853L3.51472 19.0711L5.63604 16.9497ZM23 11V13H20V11H23ZM4 11V13H1V11H4Z"></path>
@@ -97,12 +114,39 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
         <path d="M10 6C10 10.4183 13.5817 14 18 14C19.4386 14 20.7885 13.6203 21.9549 12.9556C21.4738 18.0302 17.2005 22 12 22C6.47715 22 2 17.5228 2 12C2 6.79948 5.9698 2.52616 11.0444 2.04507C10.3797 3.21152 10 4.56142 10 6ZM4 12C4 16.4183 7.58172 20 12 20C14.9654 20 17.5757 18.3788 18.9571 15.9546C18.6407 15.9848 18.3214 16 18 16C12.4772 16 8 11.5228 8 6C8 5.67863 8.01524 5.35933 8.04536 5.04293C5.62119 6.42426 4 9.03458 4 12ZM18.1642 2.29104L19 2.5V3.5L18.1642 3.70896C17.4476 3.8881 16.8881 4.4476 16.709 5.16417L16.5 6H15.5L15.291 5.16417C15.1119 4.4476 14.5524 3.8881 13.8358 3.70896L13 3.5V2.5L13.8358 2.29104C14.5524 2.1119 15.1119 1.5524 15.291 0.835829L15.5 0H16.5L16.709 0.835829C16.8881 1.5524 17.4476 2.1119 18.1642 2.29104ZM23.1642 7.29104L24 7.5V8.5L23.1642 8.70896C22.4476 8.8881 21.8881 9.4476 21.709 10.1642L21.5 11H20.5L20.291 10.1642C20.1119 9.4476 19.5524 8.8881 18.8358 8.70896L18 8.5V7.5L18.8358 7.29104C19.5524 7.1119 20.1119 6.5524 20.291 5.83583L20.5 5H21.5L21.709 5.83583C21.8881 6.5524 22.4476 7.1119 23.1642 7.29104Z"></path>
       </svg>
     </button>
-    <a data-no-swup<?php if ($this->user->hasLogin()) { ?> data-xpro-logout<?php } ?> href="<?php $this->user->hasLogin() ? $this->options->logoutUrl() : $this->options->loginUrl(); ?>" class="icon-btn" aria-label="<?php $this->user->hasLogin() ? '登出' : '登录'; ?>" >
+    <?php if ($appearanceEnabled) { ?>
+    <div class="appearance-control">
+      <button type="button" id="appearance-toggle" class="icon-btn appearance-toggle" aria-label="外观设置" aria-haspopup="true" aria-expanded="false" title="外观设置">
+        <svg class="icon" aria-hidden="true" viewbox="0 0 24 24">
+          <path d="M12 2C17.5222 2 22 5.97778 22 10.8889C22 13.9556 19.5111 16.4444 16.4444 16.4444H14.4778C13.5556 16.4444 12.8111 17.1889 12.8111 18.1111C12.8111 18.5333 12.9778 18.9222 13.2333 19.2111C13.5 19.5111 13.6667 19.9 13.6667 20.3333C13.6667 21.2556 12.9 22 12 22C6.47778 22 2 17.5222 2 12C2 6.47778 6.47778 2 12 2ZM10.8111 18.1111C10.8111 16.0843 12.451 14.4444 14.4778 14.4444H16.4444C18.4065 14.4444 20 12.851 20 10.8889C20 7.1392 16.4677 4 12 4C7.58235 4 4 7.58235 4 12C4 16.19 7.2226 19.6285 11.324 19.9718C10.9948 19.4168 10.8111 18.7761 10.8111 18.1111ZM7.5 12C6.67157 12 6 11.3284 6 10.5C6 9.67157 6.67157 9 7.5 9C8.32843 9 9 9.67157 9 10.5C9 11.3284 8.32843 12 7.5 12ZM16.5 12C15.6716 12 15 11.3284 15 10.5C15 9.67157 15.6716 9 16.5 9C17.3284 9 18 9.67157 18 10.5C18 11.3284 17.3284 12 16.5 12ZM12 9C11.1716 9 10.5 8.32843 10.5 7.5C10.5 6.67157 11.1716 6 12 6C12.8284 6 13.5 6.67157 13.5 7.5C13.5 8.32843 12.8284 9 12 9Z"></path>
+        </svg>
+      </button>
+      <div class="appearance-panel" id="appearance-panel" role="dialog" aria-label="外观设置" aria-hidden="true" inert>
+        <div class="appearance-section">
+          <p class="appearance-label">站点颜色</p>
+          <div class="appearance-colors" role="radiogroup" aria-label="站点颜色">
+            <?php foreach ($appearanceColors as $colorKey => $colorLabel) { ?>
+            <button type="button" class="appearance-color appearance-color-<?= $colorKey; ?><?= $currentColor === $colorKey ? ' is-active' : ''; ?>" data-appearance-color="<?= $colorKey; ?>" role="radio" aria-checked="<?= $currentColor === $colorKey ? 'true' : 'false'; ?>" aria-label="<?= $colorLabel; ?>" title="<?= $colorLabel; ?>"></button>
+            <?php } ?>
+          </div>
+        </div>
+        <div class="appearance-section">
+          <p class="appearance-label">站点布局</p>
+          <div class="appearance-layouts" role="radiogroup" aria-label="站点布局">
+            <?php foreach ($appearanceLayouts as $layoutKey => $layoutInfo) { ?>
+            <button type="button" class="appearance-layout<?= $currentLayout === $layoutKey ? ' is-active' : ''; ?>" data-appearance-layout="<?= $layoutKey; ?>" role="radio" aria-checked="<?= $currentLayout === $layoutKey ? 'true' : 'false'; ?>" title="<?= XPro::esc($layoutInfo['title'], true); ?>"><?= XPro::esc($layoutInfo['label'], true); ?></button>
+            <?php } ?>
+          </div>
+        </div>
+      </div>
+    </div>
+    <?php } ?>
+    <a data-no-swup<?php if ($this->user->hasLogin()) { ?> data-xpro-logout<?php } ?> href="<?php $this->user->hasLogin() ? $this->options->logoutUrl() : $this->options->loginUrl(); ?>" class="icon-btn" aria-label="<?= $this->user->hasLogin() ? '登出' : '登录'; ?>" title="<?= $this->user->hasLogin() ? '登出' : '登录'; ?>" type="button">
       <svg class="icon" aria-hidden="true" viewbox="0 0 24 24">
         <path d="M4 15H6V20H18V4H6V9H4V3C4 2.44772 4.44772 2 5 2H19C19.5523 2 20 2.44772 20 3V21C20 21.5523 19.5523 22 19 22H5C4.44772 22 4 21.5523 4 21V15ZM10 11V8L15 12L10 16V13H2V11H10Z"></path>
       </svg>
     </a>
-    <button id="search-toggle" class="icon-btn search-toggle" aria-label="打开搜索">
+    <button id="search-toggle" class="icon-btn search-toggle" aria-label="打开搜索" title="打开搜索">
       <svg class="icon" aria-hidden="true" viewbox="0 0 24 24">
         <path d="M18.031 16.6168L22.3137 20.8995L20.8995 22.3137L16.6168 18.031C15.0769 19.263 13.124 20 11 20C6.032 20 2 15.968 2 11C2 6.032 6.032 2 11 2C15.968 2 20 6.032 20 11C20 13.124 19.263 15.0769 18.031 16.6168ZM16.0247 15.8748C17.2475 14.6146 18 12.8956 18 11C18 7.1325 14.8675 4 11 4C7.1325 4 4 7.1325 4 11C4 14.8675 7.1325 18 11 18C12.8956 18 14.6146 17.2475 15.8748 16.0247L16.0247 15.8748Z"></path>
       </svg>
